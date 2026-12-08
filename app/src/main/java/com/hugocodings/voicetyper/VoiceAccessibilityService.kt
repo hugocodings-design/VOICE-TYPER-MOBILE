@@ -71,6 +71,36 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     /** Loudest level of the last dictation (either engine): tells "mic hears nothing" from "nothing recognized". */
     private var lastMaxLevel = -100f
 
+    /** The bubble should be on screen (and since when): the watchdog checks it really is. */
+    private var bubbleWanted = false
+    private var bubbleWantedSince = 0L
+    private var lastAutoRestart = 0L
+    /** After « Remettre la bulle à sa place »: the bubble shows a few seconds even without a text field. */
+    private var previewUntil = 0L
+
+    /**
+     * Every few seconds while the screen is on: re-reads the focused field (so the bubble still appears if
+     * accessibility events stop coming) and recreates the bubble windows if the bubble should be visible but
+     * is not attached — the case that used to need turning the service off and on in Android's settings.
+     */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val interactive = getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+            if (interactive && ::overlay.isInitialized) {
+                refreshBubble()
+                val now = System.currentTimeMillis()
+                if (bubbleWanted && !overlay.isBubbleShown && now - bubbleWantedSince > BUBBLE_GRACE_MS &&
+                    now - lastAutoRestart > AUTO_RESTART_EVERY_MS) {
+                    lastAutoRestart = now
+                    DiagnosticLog.add("Bulle absente alors qu'elle devrait s'afficher : relance automatique")
+                    restartBubble(preview = false)
+                }
+            }
+            main.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
     /** True during any dictation step (listening, recording, transcribing). */
     private val busy: Boolean get() = speech.isActive || capturing || transcribing?.isActive == true
 
@@ -109,6 +139,39 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
                 preloadWhisper(it)
             }
         }
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::overlay.isInitialized) overlay.keepBubbleOnScreen()
+    }
+
+    /**
+     * Throws away the bubble windows and draws them again from scratch, at the saved position (or the default
+     * one), then shows the bubble right away. Used by « Remettre la bulle à sa place » ([preview]: the bubble
+     * stays a few seconds even outside a text field, with a caption) and by the watchdog. During a dictation
+     * only the position is fixed, so the dictation is not lost.
+     */
+    fun restartBubble(preview: Boolean) {
+        if (!::overlay.isInitialized) return
+        val s = settings
+        if (busy) {
+            overlay.keepBubbleOnScreen()
+            return
+        }
+        main.removeCallbacks(hideLater)
+        overlay.destroy()
+        overlay = OverlayController(this, this)
+        bubbleWanted = false
+        if (preview) previewUntil = System.currentTimeMillis() + PREVIEW_MS
+        refreshBubble()
+        if (preview) {
+            overlay.showCaption(if (s.bubbleMode == BubbleMode.ALWAYS) "Bulle relancée" else
+                "Bulle relancée : elle apparaît quand vous écrivez", PREVIEW_MS)
+            DiagnosticLog.add("Bulle relancée et remise à sa place")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -136,7 +199,10 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         val activePkg = focused?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
         val s = settings
         val hiddenHere = activePkg != null && activePkg in s.hiddenApps
-        val show = busy || (!hiddenHere && (s.bubbleMode == BubbleMode.ALWAYS || typing))
+        val preview = System.currentTimeMillis() < previewUntil
+        val show = busy || preview || (!hiddenHere && (s.bubbleMode == BubbleMode.ALWAYS || typing))
+        if (show && !bubbleWanted) bubbleWantedSince = System.currentTimeMillis()
+        bubbleWanted = show
 
         main.removeCallbacks(hideLater)
         // Home Connections loads Whisper while the user is typing with the PC engine (Applications, on the PC)
@@ -615,6 +681,7 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        main.removeCallbacks(watchdog)
         running = false
         if (instance === this) instance = null
         if (::speech.isInitialized) speech.cancel()
@@ -627,8 +694,10 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(watchdog)
         running = false
         if (instance === this) instance = null
+        if (::overlay.isInitialized) overlay.destroy()
         scope.cancel()
         super.onDestroy()
     }
@@ -653,5 +722,11 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         /** The connected service, for the in-app dictation button (same process). */
         @Volatile var instance: VoiceAccessibilityService? = null
             private set
+
+        private const val WATCHDOG_MS = 3_000L
+        /** A shown bubble is attached within a frame or two: past this, it is really missing. */
+        private const val BUBBLE_GRACE_MS = 2_000L
+        private const val AUTO_RESTART_EVERY_MS = 15_000L
+        private const val PREVIEW_MS = 4_000L
     }
 }

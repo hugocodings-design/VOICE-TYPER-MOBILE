@@ -39,7 +39,9 @@ class OverlayController(private val context: Context, private val callbacks: Cal
 
     private val wm: WindowManager = context.getSystemService(WindowManager::class.java)!!
     private val main = Handler(Looper.getMainLooper())
-    val bubble = BubbleView(context)
+    /** Replaced by a fresh view if the window manager refuses the current one (see [showBubble]). */
+    var bubble = BubbleView(context)
+        private set
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var caption: TextView? = null
     private var menu: View? = null
@@ -56,24 +58,64 @@ class OverlayController(private val context: Context, private val callbacks: Cal
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
+    /**
+     * Adds the bubble window. A saved position is pulled back on screen (a position saved in landscape, or a
+     * bubble dragged past the edge, used to put it out of sight for good). If the window manager refuses the
+     * view, it is removed for sure and a fresh view is tried once; the failure goes to the diagnostic log.
+     */
     @SuppressLint("ClickableViewAccessibility")
     fun showBubble(sizeDp: Int, x: Int, y: Int) {
-        if (isBubbleShown) return
+        if (isBubbleShown) { keepBubbleOnScreen(); return }
         val size = dp(sizeDp)
         val metrics = context.resources.displayMetrics
         val params = baseParams(size, size).apply {
             this.x = if (x >= 0) x else metrics.widthPixels - size - dp(8)
             this.y = if (y >= 0) y else (metrics.heightPixels * 0.35f).toInt()
         }
+        clamp(params)
         bubbleParams = params
+        val first = runCatching { addBubble(params) }.exceptionOrNull() ?: return
+        DiagnosticLog.add("Bulle refusée par Android (${first.javaClass.simpleName}) : nouvel essai")
+        runCatching { wm.removeViewImmediate(bubble) }
+        bubble = BubbleView(context).also { it.label = bubble.label; it.state = bubble.state }
+        runCatching { addBubble(params) }.onFailure {
+            DiagnosticLog.add("Bulle impossible à afficher (${it.javaClass.simpleName}: ${it.message})")
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun addBubble(params: WindowManager.LayoutParams) {
         bubble.setOnTouchListener(DragTouch(params))
-        runCatching { wm.addView(bubble, params) }
+        wm.addView(bubble, params)
+    }
+
+    /** Keeps the whole bubble inside the screen (after a rotation or a resolution change, too). */
+    fun keepBubbleOnScreen() {
+        val p = bubbleParams ?: return
+        val x = p.x; val y = p.y
+        clamp(p)
+        if ((p.x != x || p.y != y) && isBubbleShown) runCatching { wm.updateViewLayout(bubble, p) }
+    }
+
+    private fun clamp(p: WindowManager.LayoutParams) {
+        val metrics = context.resources.displayMetrics
+        p.x = p.x.coerceIn(0, (metrics.widthPixels - p.width).coerceAtLeast(0))
+        p.y = p.y.coerceIn(dp(24), (metrics.heightPixels - p.height - dp(24)).coerceAtLeast(dp(24)))
     }
 
     fun hideBubble() {
         hideCaption()
         hideMenu()
         if (isBubbleShown) runCatching { wm.removeView(bubble) }
+    }
+
+    /** Removes every window right away: used before replacing this controller by a fresh one. */
+    fun destroy() {
+        main.removeCallbacksAndMessages(null)
+        caption?.let { if (it.isAttachedToWindow) runCatching { wm.removeViewImmediate(it) } }
+        menu?.let { if (it.isAttachedToWindow) runCatching { wm.removeViewImmediate(it) } }
+        menu = null
+        if (bubble.isAttachedToWindow || bubble.parent != null) runCatching { wm.removeViewImmediate(bubble) }
     }
 
     fun resizeBubble(sizeDp: Int) {

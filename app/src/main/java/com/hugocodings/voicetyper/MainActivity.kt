@@ -660,7 +660,21 @@ private fun BubbleCard(s: Settings) {
             "dictée va toujours dans le presse-papiers. La réponse à un client reste écrite dans son champ.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SwitchRow("Vibrations", s.haptics) { v -> update { it.copy(haptics = v) } }
-        TextButton(onClick = { update { it.copy(bubbleX = -1, bubbleY = -1) } }) { Text("Remettre la bulle à sa place") }
+        val context = LocalContext.current
+        // Back to the default spot AND redrawn from scratch (it used to only forget the saved position, which did
+        // nothing if the bubble windows were stuck). Service stopped → Android's accessibility settings.
+        TextButton(onClick = {
+            update { it.copy(bubbleX = -1, bubbleY = -1) }
+            val service = VoiceAccessibilityService.instance
+            if (service != null) {
+                service.restartBubble(preview = true)
+                android.widget.Toast.makeText(context, "Bulle relancée et remise à sa place", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(context, "Le service de la bulle est arrêté : réactivez « Voice Typer — bulle de dictée »",
+                    android.widget.Toast.LENGTH_LONG).show()
+                context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }) { Text("Remettre la bulle à sa place") }
     }
 }
 

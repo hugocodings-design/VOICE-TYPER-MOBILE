@@ -38,7 +38,13 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     shows/hides the bubble (700 ms debounce), FR/EN badge, menu language switch, runs dictation, inserts. Long press: menu; during dictation: cancel.
     A style picked in the menu is remembered for that app (app rule) unless « Juste cette fois » is checked; a plain tap uses it
   - `OverlayController` / `BubbleView` — TYPE_ACCESSIBILITY_OVERLAY windows, FLAG_NOT_FOCUSABLE (the target
-    keeps focus): bubble (drag/tap/long-press), caption (live transcript), preset menu
+    keeps focus): bubble (drag/tap/long-press), caption (live transcript), preset menu. The bubble position is
+    clamped on screen (show, rotation); a refused `addView` is retried once with a fresh view (diagnostic log)
+  - Bubble self-healing (0.10.3): a 3 s watchdog in the service (screen on only) re-runs `refreshBubble` (works even
+    if accessibility events stop) and, if the bubble should show but is not attached after 2 s, `restartBubble`
+    recreates the `OverlayController` (at most every 15 s). « Remettre la bulle à sa place » resets the position and
+    calls `restartBubble(preview = true)`: redrawn from scratch, shown 4 s with a caption even without a text field;
+    service not running → Toast + Android accessibility settings. During a dictation only the position is fixed
   - `SpeechEngine` — SpeechRecognizer, on-device when available; tap-to-stop = segmented session (API 33+), else restart after each pause and
     concatenate segments. Main thread only. Offline language pack missing (error 12/13, or network errors when
     offline-only) → `onLanguageMissing`: the service continues the same dictation with a downloaded Whisper model
