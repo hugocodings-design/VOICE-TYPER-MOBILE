@@ -33,7 +33,10 @@ object Pipeline {
         if (VoiceCommands.isUndo(text, declared)) return Result("", undo = true)
         val lang = declared ?: guessLang(text)
         var t = text
-        if (preset.voiceCommands) t = VoiceCommands.apply(t, lang)
+        if (preset.voiceCommands) {
+            t = Symbols.apply(t, declared)   // before the commands: « point final » must not touch an address
+            t = VoiceCommands.apply(t, lang)
+        }
         t = Dictionary.apply(t, Dictionary.forApp(settings.replacements, settings.appDictionaries, app))
         val client = if (useClient) settings.client(lang) else null
         t = Dictionary.applyVocabulary(t, settings.vocabulary + (client?.terms ?: emptyList()))
