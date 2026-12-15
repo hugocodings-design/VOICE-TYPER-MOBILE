@@ -59,6 +59,7 @@ import com.hugocodings.voicetyper.core.Preset
 import com.hugocodings.voicetyper.core.Replacement
 import com.hugocodings.voicetyper.core.Settings
 import com.hugocodings.voicetyper.core.Style
+import com.hugocodings.voicetyper.core.Symbols
 import com.hugocodings.voicetyper.core.VoiceCommands
 import com.hugocodings.voicetyper.core.Text as CoreText
 import kotlinx.coroutines.launch
@@ -690,6 +691,13 @@ private fun CommandsCard() {
             Row {
                 Text(c.phrases.first(), Modifier.weight(1f))
                 Text(c.label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("Symboles et adresses", style = MaterialTheme.typography.titleSmall)
+        Symbols.reference(lang).forEach { (said, typed) ->
+            Row {
+                Text(said, Modifier.weight(1f))
+                Text(typed, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text("Appui long sur la bulle pendant la dictée = annuler.", style = MaterialTheme.typography.bodySmall)
