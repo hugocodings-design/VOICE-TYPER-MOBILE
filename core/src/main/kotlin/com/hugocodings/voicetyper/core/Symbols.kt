@@ -64,9 +64,17 @@ object Symbols {
     private val COMMAND_AFTER_POINT = setOf("final", "virgule", "d", "d'interrogation", "d'exclamation", "à", "a", "de",
         "par", "du", "important", "de vue")
 
-    // (?U): \w, \b and case folding cover accented letters, like Python's re
-    private const val U = "(?U)"
-    private const val IU = "(?iU)"
+    // \w, \b and case folding must cover accented letters, like Python's re. On the JVM (tests) that takes (?U)
+    // (UNICODE_CHARACTER_CLASS). Android's regex engine (ICU) REJECTS (?U) — PatternSyntaxException "Invalid value
+    // for match mode flags" in this object's init, which crashed the accessibility service (0.10.4: bubble dead,
+    // « Bulle » never checked) — but its \w and \b are already Unicode, and (?u) gives Unicode case folding.
+    private val UNICODE_CLASS = runCatching { Regex("(?U)\\w") }.isSuccess
+    private val U = if (UNICODE_CLASS) "(?U)" else ""
+    private val IU = when {
+        UNICODE_CLASS -> "(?iU)"
+        runCatching { Regex("(?iu)\\w") }.isSuccess -> "(?iu)"
+        else -> "(?i)" // ICU folds case with Unicode rules anyway
+    }
 
     private fun esc(s: String) = buildString { for (c in s) { if (c in "\\.[]{}()*+?^$|-") append('\\'); append(c) } }
 

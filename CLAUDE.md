@@ -13,7 +13,10 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
   - `VoiceCommands.kt` — port of desktop `commands.py` (FR/EN commands, `isUndo` « efface ça » said alone)
   - `Symbols.kt` (0.10.4) — port of desktop `symbols.py`: « arobase » / « a commercial » → @, spoken e-mail/web
     addresses joined, « tiret » / « trait d'union » → "-" (Jean-Pierre, list item at a line start, also when glued:
-    « Jean-tiret-Pierre »); runs right BEFORE `VoiceCommands` (same switch); rows in the Commandes vocales card
+    « Jean-tiret-Pierre »); runs right BEFORE `VoiceCommands` (same switch); rows in the Commandes vocales card.
+    **Never `(?U)` in a regex on Android** (0.10.5): ICU rejects it (PatternSyntaxException) — the JVM tests pass, but
+    0.10.4 crashed the accessibility service at the first dictation (bubble shown as not activated). `Symbols.U/IU`
+    are probed at runtime ((?U) on the JVM, nothing / (?iu) on Android, where \w and \b are already Unicode)
   - `Dictionary.kt` — replacements (+ per-app); `Settings.vocabulary` = words without « entendu »: `applyVocabulary`
     rewrites close spellings (case/accents/spaces/hyphens ignored; parts ≥ 5 letters may be split anywhere) as typed,
     then `soundsLike` (phonetic key C/K/QU, PH/F… + edit distance 0/1/2 by key length, same first sound, ±1 word),
