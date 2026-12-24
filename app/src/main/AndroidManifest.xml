@@ -10,6 +10,8 @@
          when the user picks « PC (boosté) », to reach Home Connections on their own PC (HTTPS + key, Tailscale
          Funnel). Otherwise audio and text never leave the phone. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- « Mises à jour »: hand a downloaded Voice Typer APK (GitHub releases) to Android's installer; the user confirms -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <!-- Android 11+: required to see the phone's speech recognition service -->
@@ -23,6 +25,9 @@
         <intent>
             <action android:name="android.service.textservice.SpellCheckerService" />
         </intent>
+        <!-- « Mises à jour »: is the official / test app installed, and which version -->
+        <package android:name="com.hugocodings.voicetyper.mobile" />
+        <package android:name="com.hugocodings.voicetyper.mobile.test" />
         <!-- to pick an app in "Préréglages par application" -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -89,6 +94,16 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
         <service
             android:name=".MicService"

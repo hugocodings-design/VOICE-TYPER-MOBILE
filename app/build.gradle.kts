@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// « Voice Typer (test) »: `-PvtChannel=beta -PvtBuild=<n>` (CI, every branch push) builds a second app beside the
+// official one (applicationId …mobile.test, its own settings), so a test never breaks the app used every day.
+val vtChannel = providers.gradleProperty("vtChannel").orNull ?: "official"
+val vtBeta = vtChannel == "beta"
+val vtBuild = providers.gradleProperty("vtBuild").orNull?.toIntOrNull() ?: 0
+
 android {
     namespace = "com.hugocodings.voicetyper"
     compileSdk = 35
@@ -12,8 +18,16 @@ android {
         applicationId = "com.hugocodings.voicetyper.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.11.0"
+        versionCode = 28
+        versionName = "0.12.0"
+        if (vtBeta) {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test.$vtBuild"
+            versionCode = 100_000 + vtBuild   // test builds only update each other
+        }
+        buildConfigField("String", "CHANNEL", "\"$vtChannel\"")
+        resValue("string", "app_name", if (vtBeta) "Voice Typer (test)" else "Voice Typer")
+        resValue("string", "service_label", if (vtBeta) "Voice Typer (test) — bulle de dictée" else "Voice Typer — bulle de dictée")
         // Whisper (whisper.cpp) for ARM phones, 64-bit and 32-bit (some phones run 32-bit Android):
         // an APK whose native code matches no ABI of the phone cannot be installed at all.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -56,7 +70,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     // ggml scans the native library folder for its per-processor backends (libggml-cpu-*.so): they must be
     // real files there, so native libraries are extracted at install instead of being read from the APK
     packaging { jniLibs { useLegacyPackaging = true } }

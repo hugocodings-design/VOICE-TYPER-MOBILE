@@ -198,7 +198,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         val typing = (focused?.isEditable == true) || (imeVisible && target != null)
         val activePkg = focused?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
         val s = settings
-        val hiddenHere = activePkg != null && activePkg in s.hiddenApps
+        // « Voice Typer (test) » enabled in Accessibility: the official bubble steps aside (never two bubbles)
+        val hiddenHere = (activePkg != null && activePkg in s.hiddenApps) || Updater.testBubbleActive(this)
         val preview = System.currentTimeMillis() < previewUntil
         val show = busy || preview || (!hiddenHere && (s.bubbleMode == BubbleMode.ALWAYS || typing))
         if (show && !bubbleWanted) bubbleWantedSince = System.currentTimeMillis()

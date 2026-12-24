@@ -98,6 +98,7 @@ private fun Screen() {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { StatusCard() }
+            item { UpdatesCard() }
             item { ClientReplyCard(s) }
             item { DiagnosticCard(s) }
             item { EngineCard(s) }
@@ -489,6 +490,89 @@ private fun PresetDialog(initial: Preset, isNew: Boolean, onDismiss: () -> Unit)
             }
         },
     )
+}
+
+// ---------------- updates (official + test versions, from GitHub) ----------------
+
+@Composable
+private fun UpdatesCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var official by remember { mutableStateOf<Updater.Release?>(null) }
+    var test by remember { mutableStateOf<Updater.Release?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(-1) }
+    var tick by remember { mutableIntStateOf(0) }
+
+    fun check() {
+        busy = true; status = "Vérification…"
+        scope.launch {
+            status = try {
+                official = Updater.latest(test = false)
+                test = Updater.latest(test = true)
+                null
+            } catch (e: Exception) {
+                "✗ ${e.message}"
+            }
+            busy = false; tick++
+        }
+    }
+    LaunchedEffect(Unit) { check() }
+
+    fun install(r: Updater.Release) {
+        busy = true; progress = 0; status = "Téléchargement…"
+        scope.launch {
+            status = try {
+                val apk = Updater.download(context, r) { progress = it }
+                Updater.install(context, apk) ?: "Android ouvre l'installation : touchez « Installer » (ou « Mettre à jour »)."
+            } catch (e: Exception) {
+                "✗ Téléchargement impossible : ${e.message}"
+            }
+            busy = false; progress = -1
+        }
+    }
+
+    val here = if (Updater.isTestBuild) "Version test ${BuildConfig.VERSION_NAME}" else "Version ${BuildConfig.VERSION_NAME}"
+    Section("Mises à jour", "$here. Installez la version officielle ou la version test directement depuis le téléphone, " +
+        "sans le PC. La version test (« Voice Typer (test) ») s'installe à côté de la vraie, avec ses propres réglages : " +
+        "activez-la dans Accessibilité pour l'essayer, la bulle officielle se cache pendant ce temps.") {
+        key(tick) {
+            official?.let { r ->
+                val newer = Updater.isNewer(context, r)
+                val inst = Updater.installed(context, test = false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Officielle : ${r.name}", fontWeight = FontWeight.SemiBold)
+                        Text(if (inst == null) "Pas installée" else if (newer) "Installée : ${inst.first} — nouvelle version" else "À jour",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (newer || inst == null) Button(enabled = !busy, onClick = { install(r) }) { Text("Installer") }
+                }
+            }
+            test?.let { r ->
+                val newer = Updater.isNewer(context, r)
+                val inst = Updater.installed(context, test = true)
+                val what = r.notes.lineSequence().firstOrNull { it.startsWith("Changement :") }?.removePrefix("Changement :")?.trim()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Test : ${r.name}", fontWeight = FontWeight.SemiBold)
+                        what?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
+                        Text(if (inst == null) "Pas installée" else if (newer) "Installée : ${inst.first} — nouvelle version" else "À jour",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (newer || inst == null) OutlinedButton(enabled = !busy, onClick = { install(r) }) { Text("Installer") }
+                }
+            }
+            if (official == null && test == null && status == null && !busy) Text("Aucune version trouvée sur GitHub.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (progress >= 0) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(enabled = !busy, onClick = { check() }) { Text("Vérifier") }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 // ---------------- reading aloud / correction (desktop 0.21) ----------------

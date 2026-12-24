@@ -2,9 +2,13 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: ['**']   # main → official release; any other branch → « Voice Typer (test) » (pre-release « test »)
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -32,18 +36,25 @@ jobs:
       - name: Tests (logique de texte)
         run: ./gradlew :core:test --console=plain
       - name: APK
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         env:
           VT_KEYSTORE_PASSWORD: ${{ secrets.VT_KEYSTORE_PASSWORD }}
         run: ./gradlew :app:assembleDebug :app:assembleRelease --console=plain
+      - name: APK test (Voice Typer (test), beside the official app)
+        if: github.ref != 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          VT_KEYSTORE_PASSWORD: ${{ secrets.VT_KEYSTORE_PASSWORD }}
+        run: ./gradlew :app:assembleRelease -PvtChannel=beta -PvtBuild=${{ github.run_number }} --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: voice-typer-mobile-apk
+          if-no-files-found: ignore
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/release/app-release.apk
       - name: Release (one per versionName, on main)
         # only with the fixed key: an APK signed with a random key cannot update the installed app
-        if: github.event_name == 'push' && env.VT_KEYSTORE != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.VT_KEYSTORE != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -54,3 +65,15 @@ jobs:
           fi
           cp app/build/outputs/apk/release/app-release.apk "VoiceTyperMobile-$V.apk"
           gh release create "$V" "VoiceTyperMobile-$V.apk" --target "$GITHUB_SHA" --title "Voice Typer Mobile $V" --generate-notes
+      - name: Test release (pre-release « test », replaced at every branch build; the app's « Mises à jour » installs it)
+        if: github.ref != 'refs/heads/main' && github.event_name != 'pull_request' && env.VT_KEYSTORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}
+          cp app/build/outputs/apk/release/app-release.apk VoiceTyperMobile-test.apk
+          MSG="$(git log -1 --format=%s)"
+          printf 'versionCode: %s\nBranche : %s\nCommit : %s\nChangement : %s\n' "$((100000 + N))" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" "$MSG" > notes.txt
+          gh release delete test --cleanup-tag -y >/dev/null 2>&1 || true
+          gh release create test VoiceTyperMobile-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Voice Typer Mobile (test) $N" --notes-file notes.txt

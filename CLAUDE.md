@@ -6,6 +6,7 @@ bubble over every app; tap → dictate → text is formatted by the app's preset
 field. **Local only**: on-device recognition; INTERNET is used only to download Whisper models from Hugging
 Face (audio/text never leave the phone). UI texts are in French.
 Exception, opt-in: engine « PC (boosté) » sends the audio to the user's own PC: Home Connections through Tailscale Funnel (HTTPS + key; 0.10.0).
+« Mises à jour » (0.12.0) reads this repo's GitHub releases (api.github.com, nothing sent) to install new versions.
 Android only: iOS forbids overlays and writing into other apps (a custom keyboard would be the iOS route).
 
 ## Layout
@@ -119,3 +120,12 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
   key (users would have to uninstall). ABIs: arm64-v8a + armeabi-v7a.
 - Cloud sessions may not compile whisper.cpp (external code); the native part is only built by CI.
 - Plugin versions live in `settings.gradle.kts` (`pluginManagement.plugins`), so `-PcoreOnly` never resolves AGP.
+- **Test version (0.12.0)** — the loop from the phone: push a branch → CI builds `-PvtChannel=beta -PvtBuild=<run>`
+  = « Voice Typer (test) » (applicationId `…mobile.test`, versionCode 100000+run, versionName `X-test.<run>`,
+  own settings, same key) and replaces the pre-release `test` (notes: `versionCode:`, branch, commit, « Changement : »
+  = last commit subject). Main → official release as before. `app_name`/`service_label` come from `resValue`
+  (not strings.xml), `BuildConfig.CHANNEL` = official | beta. `Updater` + card « Mises à jour » (under the status card):
+  official = `releases/latest`, test = `releases/tags/test`, download to cache/updates → FileProvider
+  `${applicationId}.updates` → Android installer (REQUEST_INSTALL_PACKAGES; « install unknown apps » asked first).
+  While the test app's accessibility service is enabled, the official bubble hides (`Updater.testBubbleActive`, 5 s
+  cache) so two bubbles never show. Every branch push now builds (concurrency: one run per ref, older cancelled).
