@@ -504,6 +504,8 @@ private fun UpdatesCard() {
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(-1) }
     var tick by remember { mutableIntStateOf(0) }
+    val installStatus by Updater.installStatus.collectAsStateWithLifecycle()
+    LaunchedEffect(installStatus) { if (installStatus?.startsWith("✓") == true) tick++ }
 
     fun check() {
         busy = true; status = "Vérification…"
@@ -525,7 +527,7 @@ private fun UpdatesCard() {
         scope.launch {
             status = try {
                 val apk = Updater.download(context, r) { progress = it }
-                Updater.install(context, apk) ?: "Android ouvre l'installation : touchez « Installer » (ou « Mettre à jour »)."
+                Updater.install(context, apk)
             } catch (e: Exception) {
                 "✗ Téléchargement impossible : ${e.message}"
             }
@@ -570,7 +572,7 @@ private fun UpdatesCard() {
         if (progress >= 0) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(enabled = !busy, onClick = { check() }) { Text("Vérifier") }
-            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            (status ?: installStatus)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

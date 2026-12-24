@@ -125,7 +125,10 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
   own settings, same key) and replaces the pre-release `test` (notes: `versionCode:`, branch, commit, « Changement : »
   = last commit subject). Main → official release as before. `app_name`/`service_label` come from `resValue`
   (not strings.xml), `BuildConfig.CHANNEL` = official | beta. `Updater` + card « Mises à jour » (under the status card):
-  official = `releases/latest`, test = `releases/tags/test`, download to cache/updates → FileProvider
-  `${applicationId}.updates` → Android installer (REQUEST_INSTALL_PACKAGES; « install unknown apps » asked first).
+  official = `releases/latest`, test = `releases/tags/test`, download to cache/updates → **PackageInstaller session**
+  (0.12.0: not ACTION_VIEW — Android does not mark session installs as sideloaded, so accessibility is not blocked by
+  « restricted settings »; Samsung Auto Blocker may still refuse) → `InstallReceiver` opens the confirmation
+  (STATUS_PENDING_USER_ACTION) and reports into `Updater.installStatus` (REQUEST_INSTALL_PACKAGES; « install unknown
+  apps » asked first).
   While the test app's accessibility service is enabled, the official bubble hides (`Updater.testBubbleActive`, 5 s
   cache) so two bubbles never show. Every branch push now builds (concurrency: one run per ref, older cancelled).

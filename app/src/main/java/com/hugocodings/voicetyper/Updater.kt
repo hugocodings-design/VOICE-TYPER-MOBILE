@@ -1,12 +1,13 @@
 package com.hugocodings.voicetyper
 
 import android.content.Context
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import android.view.accessibility.AccessibilityManager
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -20,7 +21,7 @@ import java.net.URL
  * Both are GitHub releases of this public repo, built by CI with the same fixed key: the official one = latest
  * release (`vX.Y.Z`), the test one = pre-release `test` (rolling, rebuilt at every branch push, app « Voice Typer
  * (test) », applicationId …mobile.test, installed BESIDE the official app). The APK is downloaded to the app's cache
- * and handed to Android's package installer (the user confirms). Only github.com is contacted; nothing is sent.
+ * and installed through an Android install session (the user confirms). Only github.com is contacted; nothing is sent.
  */
 object Updater {
     private const val API = "https://api.github.com/repos/hugocodings-design/VOICE-TYPER-MOBILE/releases"
@@ -117,17 +118,44 @@ object Updater {
         file
     }
 
-    /** Opens Android's installer; null if it opened, else what the user must do first. */
-    fun install(context: Context, apk: File): String? {
+    /** Last install result, shown by the « Mises à jour » card (set by [InstallReceiver]). */
+    val installStatus = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /**
+     * Installs through an Android install session (PackageInstaller), the way app stores do, instead of handing the
+     * file to the installer screen: Android does not mark session-installed apps as sideloaded, so their
+     * accessibility service is not blocked by « restricted settings » (Samsung's Auto Blocker can still refuse).
+     * Android then asks the user to confirm ([InstallReceiver] opens that screen). Null if started, else what the
+     * user must do first.
+     */
+    suspend fun install(context: Context, apk: File): String? = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return "Autorisez Voice Typer à installer des applications, revenez, puis touchez Installer de nouveau."
+            return@withContext "Autorisez Voice Typer à installer des applications, revenez, puis touchez Installer de nouveau."
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-        return null
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out, 256 * 1024) }
+                    session.fsync(out)
+                }
+                val callback = Intent(context, InstallReceiver::class.java).setPackage(context.packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                session.commit(PendingIntent.getBroadcast(context, id, callback, flags).intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw IOException("installation impossible (${e.message ?: e.javaClass.simpleName})")
+        }
+        installStatus.value = "Installation…"
+        null
     }
 
     private var testServiceCheckedAt = 0L

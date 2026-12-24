@@ -10,7 +10,7 @@
          when the user picks « PC (boosté) », to reach Home Connections on their own PC (HTTPS + key, Tailscale
          Funnel). Otherwise audio and text never leave the phone. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- « Mises à jour »: hand a downloaded Voice Typer APK (GitHub releases) to Android's installer; the user confirms -->
+    <!-- « Mises à jour »: install a downloaded Voice Typer APK (GitHub releases) through an install session; the user confirms -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
@@ -95,15 +95,10 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.updates"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/update_paths" />
-        </provider>
+        <!-- « Mises à jour »: result of an install session (PackageInstaller) -->
+        <receiver
+            android:name=".InstallReceiver"
+            android:exported="false" />
 
         <service
             android:name=".MicService"
