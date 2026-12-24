@@ -89,6 +89,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
             val interactive = getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
             if (interactive && ::overlay.isInitialized) {
                 refreshBubble()
+                checkSelection()
+                refreshReadBubble()   // also hides it during a dictation and brings it back after
                 val now = System.currentTimeMillis()
                 if (bubbleWanted && !overlay.isBubbleShown && now - bubbleWantedSince > BUBBLE_GRACE_MS &&
                     now - lastAutoRestart > AUTO_RESTART_EVERY_MS) {
@@ -128,11 +130,7 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         scope.launch {
             kotlinx.coroutines.flow.combine(ReadAloud.state, SettingsRepository.state) { r, st -> r to st }.collect { (r, st) ->
                 reading.update(r, st.readContinue, st.readPanel)
-                when {
-                    r.active -> reading.showBubble(st.readBubbleX, st.readBubbleY, reading = true)
-                    selection == null -> reading.hideBubble()
-                    else -> reading.showBubble(st.readBubbleX, st.readBubbleY, reading = false)
-                }
+                refreshReadBubble()
             }
         }
         overlay = OverlayController(this, this)
@@ -190,7 +188,9 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> { onSelection(event); refreshBubble() }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { forgetSelectionSoon(); refreshBubble() }
+            // the « Copier / Partager » bar that opens with a selection is a new window: never forget the selection
+            // here, [checkSelection] does it when it is really gone
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { checkSelection(); refreshBubble() }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
                 val src = event.source
                 if (src != null && src.isEditable) setTarget(src)
@@ -299,14 +299,32 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     // ---- reading bubble: text selected anywhere ----
 
     /** The text selected right now in any app (accessibility selection events), for the reading bubble. */
-    private data class Selection(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
+    private data class Selection(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int,
+                                 val at: Long = System.currentTimeMillis())
 
     private var selection: Selection? = null
     private var readingRest: String? = null          // what « Continu » adds after the selection
     private var readingSelectionPieces = 0
-    private val forgetSelection = Runnable {
-        selection = null
-        if (!ReadAloud.isSpeaking && ::reading.isInitialized) reading.hideBubble()
+    private val forgetSelection = Runnable { selection = null; refreshReadBubble() }
+
+    /** Shown while reading, else (setting on) always or while something is selected; never during a dictation. */
+    private fun refreshReadBubble() {
+        if (!::reading.isInitialized) return
+        val s = settings
+        val active = ReadAloud.isSpeaking
+        val show = active || (s.readBubble && !busy && (s.readBubbleAlways || selection != null))
+        if (show) reading.showBubble(s.readBubbleX, s.readBubbleY, reading = active) else reading.hideBubble()
+    }
+
+    /** Drops the selection once it is really gone: a field whose selection collapsed, the node gone, or 30 s old. */
+    private fun checkSelection() {
+        val sel = selection ?: return
+        val gone = when {
+            !sel.node.refresh() -> true
+            sel.node.isEditable -> sel.node.textSelectionStart == sel.node.textSelectionEnd
+            else -> System.currentTimeMillis() - sel.at > 30_000
+        }
+        if (gone) { selection = null; refreshReadBubble() }
     }
 
     private fun forgetSelectionSoon() { main.removeCallbacks(forgetSelection); main.postDelayed(forgetSelection, 1200) }
@@ -323,7 +341,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         if (start == end || text.substring(start, end).isBlank()) { forgetSelectionSoon(); return }
         main.removeCallbacks(forgetSelection)
         selection = Selection(node, text, start, end)
-        if (!busy) reading.showBubble(s.readBubbleX, s.readBubbleY, reading = ReadAloud.isSpeaking)
+        DiagnosticLog.add("Sélection de texte vue (${end - start} caractères)")
+        refreshReadBubble()
     }
 
     /** The text after [node] in its window (other paragraphs of the page), for « Lecture continue ». */
@@ -346,14 +365,81 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
 
     override fun onReadBubbleTap() {
         if (ReadAloud.isSpeaking) { ReadAloud.stop(); return }
-        val sel = selection ?: return reading.hideBubble()
+        checkSelection()
+        val sel = selection
+        if (sel != null) {
+            readFrom(sel.text.substring(sel.start, sel.end), sel.text.substring(sel.end) + "\n" + textAfter(sel.node))
+            return
+        }
+        // nothing selected (or the app does not let you select, like Messenger): touch the text to read
+        reading.pickPoint { x, y -> readAt(x, y) }
+    }
+
+    /** Long press on the reading bubble: everything on the screen, top to bottom. */
+    override fun onReadBubbleLongPress() {
+        if (ReadAloud.isSpeaking) { ReadAloud.stop(); return }
+        val root = appWindowRoots().firstOrNull() ?: return overlay.showCaption("Rien à lire à l'écran", 1500)
+        val text = leafTexts(root)
+        if (text.isBlank()) return overlay.showCaption("Rien à lire à l'écran", 1500)
+        readFrom(text, "")
+    }
+
+    private fun readFrom(part: String, rest: String) {
         val s = settings
-        val part = sel.text.substring(sel.start, sel.end)
-        readingRest = (sel.text.substring(sel.end) + "\n" + textAfter(sel.node)).trim()
+        readingRest = rest.trim()
         readingSelectionPieces = com.hugocodings.voicetyper.core.ReadAloudText.split(part).size
         val text = if (s.readContinue && !readingRest.isNullOrBlank()) part + "\n" + readingRest else part
         val ok = ReadAloud.speak(this, text, s.language, s.readRate) { msg -> main.post { overlay.showCaption(msg, 4000) } }
-        if (!ok) overlay.showCaption("Rien à lire dans la sélection", 1500)
+        if (!ok) overlay.showCaption("Rien à lire ici", 1500)
+    }
+
+    /** The apps' windows on screen, top first (never our own overlays nor the keyboard). */
+    private fun appWindowRoots(): List<AccessibilityNodeInfo> = runCatching {
+        windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .sortedByDescending { it.layer }
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.isActive }
+            .mapNotNull { it.root }
+    }.getOrDefault(emptyList()).ifEmpty { listOfNotNull(rootInActiveWindow) }
+
+    private fun leafTexts(root: AccessibilityNodeInfo, limit: Int = 30_000): String {
+        val out = StringBuilder()
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (out.length > limit || depth > 60) return
+            if (n.childCount == 0 && !n.isPassword && n.isVisibleToUser) {
+                val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty()) out.append(t).append('\n')
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        runCatching { walk(root, 0) }
+        return out.toString().take(limit)
+    }
+
+    /** The text touched at (x, y): the deepest visible element there that has text, else its whole block. */
+    private fun readAt(x: Int, y: Int) {
+        val rect = android.graphics.Rect()
+        var best: AccessibilityNodeInfo? = null
+        var container: AccessibilityNodeInfo? = null
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 60) return
+            n.getBoundsInScreen(rect)
+            if (!rect.contains(x, y) || !n.isVisibleToUser) return
+            container = n
+            val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+            if (t.isNotEmpty() && !n.isPassword) best = n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        for (root in appWindowRoots()) {
+            root.getBoundsInScreen(rect)
+            if (!rect.contains(x, y)) continue
+            runCatching { walk(root, 0) }
+            break
+        }
+        val node = best
+        val text = node?.let { (it.text ?: it.contentDescription)?.toString() }?.takeIf { it.isNotBlank() }
+            ?: container?.let { leafTexts(it) }?.takeIf { it.isNotBlank() }
+        if (text == null) return overlay.showCaption("Pas de texte à cet endroit", 1500)
+        readFrom(text, node?.let { textAfter(it) }.orEmpty())
     }
 
     override fun onReadBubbleMoved(x: Int, y: Int) = SettingsRepository.update { it.copy(readBubbleX = x, readBubbleY = y) }

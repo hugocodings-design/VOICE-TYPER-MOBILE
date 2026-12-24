@@ -54,7 +54,9 @@ object ReadAloud {
         if (tts != null && ready) { then(); return }
         waiting += then
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
+        // Google's voices when installed: high quality, and their names tell women from men (see [choices])
+        val google = runCatching { context.packageManager.getPackageInfo(GOOGLE_TTS, 0) }.isSuccess
+        val onInit = TextToSpeech.OnInitListener { status ->
             main.post {
                 ready = status == TextToSpeech.SUCCESS
                 if (!ready) {
@@ -65,7 +67,10 @@ object ReadAloud {
                 if (ready) todo.forEach { it() }
             }
         }
+        tts = if (google) TextToSpeech(context.applicationContext, onInit, GOOGLE_TTS) else TextToSpeech(context.applicationContext, onInit)
     }
+
+    private const val GOOGLE_TTS = "com.google.android.tts"
 
     private fun ours(id: String): Int? {
         val parts = id.split("-")
@@ -190,22 +195,63 @@ object ReadAloud {
         finish()
     }
 
-    /** The phone's voices for a language (calls back on the main thread; empty if text-to-speech is missing). */
-    fun voices(context: Context, lang: Lang, callback: (List<Voice>) -> Unit) {
-        engine(context) {
-            val all = runCatching { tts?.voices }.getOrNull().orEmpty()
-            val code = if (lang == Lang.EN) "en" else "fr"
-            callback(all.filter { it.locale.language == code && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
-                .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.toString() }, { it.name })))
-        }
-        if (tts == null && !ready) main.postDelayed({ if (!ready) callback(emptyList()) }, 4000)
+    /** A voice offered in the Lecture tab: « Femme 1 · Canada ». */
+    data class Choice(val voice: Voice, val label: String, val female: Boolean?)
+
+    // Google text-to-speech voice codes (name « fr-ca-x-cab-local » → « cab ») and who speaks
+    private val FEMALE = setOf("fra", "frc", "caa", "cac", "sfg", "iob", "iog", "tpc", "tpf", "gba", "gbc", "gbg", "aua", "auc",
+        "ena", "enc", "cxa", "cxc")
+    private val MALE = setOf("frb", "frd", "cab", "cad", "iol", "iom", "tpd", "gbb", "gbd", "rjs", "aub", "aud", "end", "ene",
+        "cxb", "cxd")
+
+    private fun gender(v: Voice): Boolean? {
+        val name = v.name.lowercase()
+        val code = name.substringAfter("-x-", "").substringBefore("-")
+        if (code in FEMALE) return true
+        if (code in MALE) return false
+        Regex("smt([fm])\\d").find(name)?.let { return it.groupValues[1] == "f" }        // Samsung voices
+        val f = v.features.orEmpty().joinToString(" ").lowercase()
+        if ("female" in f) return true
+        if ("male" in f) return false
+        return null
     }
 
-    /** « Voix 3 · fr-CA · hors ligne » — Android voice names (« fr-ca-x-cab-local ») mean little to people. */
-    fun describe(v: Voice, number: Int): String {
-        val where = if (v.isNetworkConnectionRequired) "en ligne" else "hors ligne"
-        val quality = if (v.quality >= Voice.QUALITY_HIGH) " · haute qualité" else ""
-        val country = v.locale.country.ifBlank { v.locale.language }.uppercase()
-        return "Voix $number · ${v.locale.language}-$country · $where$quality"
+    private fun region(v: Voice) = when (v.locale.country.uppercase()) {
+        "CA" -> "Canada"; "FR" -> "France"; "US" -> "États-Unis"; "GB" -> "Royaume-Uni"; "AU" -> "Australie"
+        "IN" -> "Inde"; "BE" -> "Belgique"; "CH" -> "Suisse"; "" -> v.locale.language
+        else -> v.locale.displayCountry
+    }
+
+    /**
+     * Only high-quality voices, at most 3 women and 3 men per language (offline first, Canada first for French and
+     * United States first for English); without known genders, the 6 best voices.
+     */
+    fun choices(all: List<Voice>, lang: Lang): List<Choice> {
+        val code = if (lang == Lang.EN) "en" else "fr"
+        val order = if (lang == Lang.EN) listOf("US", "CA", "GB", "AU", "IN") else listOf("CA", "FR", "BE", "CH")
+        val usable = all.filter {
+            it.locale.language == code && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+        }
+        val good = usable.filter { it.quality >= Voice.QUALITY_HIGH }.ifEmpty { usable }
+            .sortedWith(compareBy({ order.indexOf(it.locale.country.uppercase()).let { i -> if (i < 0) 99 else i } },
+                { it.isNetworkConnectionRequired }, { -it.quality }, { it.name }))
+            // « …-local » and « …-network » are the same voice: keep one (the offline one, sorted first)
+            .distinctBy { v -> v.name.lowercase().substringBeforeLast("-").ifEmpty { v.name } }
+        val women = good.filter { gender(it) == true }.take(3)
+        val men = good.filter { gender(it) == false }.take(3)
+        fun label(v: Voice, who: String, n: Int) = "$who $n · ${region(v)}" + if (v.isNetworkConnectionRequired) " · en ligne" else ""
+        if (women.isEmpty() && men.isEmpty()) return good.take(6).mapIndexed { i, v -> Choice(v, label(v, "Voix", i + 1), null) }
+        return women.mapIndexed { i, v -> Choice(v, label(v, "Femme", i + 1), true) } +
+            men.mapIndexed { i, v -> Choice(v, label(v, "Homme", i + 1), false) }
+    }
+
+    /** The voices to offer for a language (calls back on the main thread; empty if text-to-speech is missing). */
+    fun voices(context: Context, lang: Lang, callback: (List<Choice>) -> Unit) {
+        var answered = false
+        engine(context) {
+            answered = true
+            callback(choices(runCatching { tts?.voices?.toList() }.getOrNull().orEmpty(), lang))
+        }
+        main.postDelayed({ if (!answered) callback(emptyList()) }, 5000)
     }
 }

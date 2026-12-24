@@ -61,7 +61,15 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     (`ReadActivity` then closes at once). `Settings.readContinue`: after the selection, the rest of the node's text +
     the leaf texts after it in the window (`textAfter`, ≤ 30 000 chars). Tab « Lecture »: switches, speed, live line,
     voice lists FR/EN (tap = choose + hear). Selection events depend on the app (native text and fields; web pages
-    vary)
+    vary). 0.13.1: voices = `ReadAloud.choices` — Google TTS engine when installed (`com.google.android.tts`),
+    QUALITY_HIGH only, local before network (same voice deduped), Canada/US first, at most 3 women + 3 men (gender from
+    Google voice codes `-x-<code>-` tables, Samsung `smtf/smtm`, features), else the 6 best. The selection is NOT
+    forgotten on TYPE_WINDOW_STATE_CHANGED (the Copier/Partager bar is a new window): `checkSelection` (watchdog +
+    window changes) drops it when an editable field's selection collapsed, the node is gone, or after 30 s.
+    `Settings.readBubbleAlways` (default on): the 🔊 bubble stays on screen; tap without selection = `pickPoint`
+    (see-through layer for one touch, 10 s) → `readAt` = deepest visible node with text at that point in the top app
+    window, else its block's leaf texts (Messenger, where nothing can be selected); long press = whole screen
+    (`leafTexts` of the top app window). Hidden during a dictation
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)

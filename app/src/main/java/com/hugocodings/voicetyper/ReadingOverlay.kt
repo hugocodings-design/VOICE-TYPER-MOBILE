@@ -33,6 +33,7 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
 
     interface Callbacks {
         fun onReadBubbleTap()
+        fun onReadBubbleLongPress()
         fun onReadBubbleMoved(x: Int, y: Int)
         fun onToggleContinuous()
     }
@@ -91,14 +92,23 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var downX = 0f; private var downY = 0f; private var startX = 0; private var startY = 0
         private var dragging = false
+        private var longPressed = false
+        private val longPress = Runnable {
+            longPressed = true
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            callbacks.onReadBubbleLongPress()
+        }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; dragging = false }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; dragging = false; longPressed = false
+                    view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; view.removeCallbacks(longPress) }
                     if (dragging) {
                         val m = context.resources.displayMetrics
                         p.x = (startX + dx.toInt()).coerceIn(0, m.widthPixels - view.width)
@@ -106,10 +116,55 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
                         runCatching { wm.updateViewLayout(view, p) }
                     }
                 }
-                MotionEvent.ACTION_UP -> if (dragging) callbacks.onReadBubbleMoved(p.x, p.y) else { v.performClick(); callbacks.onReadBubbleTap() }
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(longPress)
+                    when {
+                        dragging -> callbacks.onReadBubbleMoved(p.x, p.y)
+                        !longPressed -> { v.performClick(); callbacks.onReadBubbleTap() }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> view.removeCallbacks(longPress)
             }
             return true
         }
+    }
+
+    // ---- « touch the text to read » (no selection possible, e.g. Messenger) ----
+
+    private var picker: View? = null
+
+    /** A see-through layer over the whole screen for ONE touch: [onPick] gets where (screen pixels). */
+    @SuppressLint("ClickableViewAccessibility")
+    fun pickPoint(onPick: (Int, Int) -> Unit) {
+        cancelPick()
+        val layer = android.widget.FrameLayout(context).apply { setBackgroundColor(Color.argb(40, 37, 99, 235)) }
+        val hint = TextView(context).apply {
+            text = "🔊  Touchez le texte à lire"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(Color.argb(230, 37, 99, 235)) }
+        }
+        layer.addView(hint, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(48) })
+        layer.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                val x = e.rawX.toInt(); val y = e.rawY.toInt()
+                cancelPick()
+                onPick(x, y)
+            }
+            true
+        }
+        val p = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        picker = layer
+        runCatching { wm.addView(layer, p) }.onFailure { picker = null }
+        layer.postDelayed({ cancelPick() }, 10_000)   // nothing touched: give the screen back
+    }
+
+    fun cancelPick() {
+        picker?.let { if (it.isAttachedToWindow) runCatching { wm.removeView(it) } }
+        picker = null
     }
 
     // ---- reading indicator ----
@@ -181,5 +236,5 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
         panel = null; sentence = null; playButton = null; continuousButton = null
     }
 
-    fun hideAll() { hideBubble(); hidePanel() }
+    fun hideAll() { cancelPick(); hideBubble(); hidePanel() }
 }

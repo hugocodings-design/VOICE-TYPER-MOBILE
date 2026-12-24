@@ -63,6 +63,8 @@ data class Settings(
     val readVoiceEn: String = "",
     /** Reading bubble (🔊) while text is selected anywhere. */
     val readBubble: Boolean = true,
+    /** Reading bubble always on screen (true) or only while text is selected (false). */
+    val readBubbleAlways: Boolean = true,
     /** « Lecture continue »: after the selection, go on with the rest of the text. */
     val readContinue: Boolean = false,
     /** Reading indicator: the sentence being read, current word highlighted. */

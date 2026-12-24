@@ -630,10 +630,13 @@ private fun ReadingCard(s: Settings) {
     val context = LocalContext.current
     val st by ReadAloud.state.collectAsStateWithLifecycle()
     var hint by remember { mutableStateOf<String?>(null) }
-    Section("Lecture à voix haute", "Sélectionnez du texte dans n'importe quelle application : la bulle bleue 🔊 apparaît, " +
-        "touchez-la pour l'entendre. Le menu de sélection propose aussi « Lire à voix haute » (sous ⋮ si besoin), et " +
-        "l'appui long sur la bulle de dictée lit le champ de texte.") {
-        SwitchRow("Bulle de lecture quand je sélectionne du texte", s.readBubble) { v -> update { it.copy(readBubble = v) } }
+    Section("Lecture à voix haute", "Bulle bleue 🔊 : avec du texte sélectionné, touchez-la pour l'entendre. Sans " +
+        "sélection (ou dans une app où on ne peut pas sélectionner, comme Messenger), touchez-la puis touchez le texte à " +
+        "lire. Appui long sur la bulle : tout l'écran. Le menu de sélection propose aussi « Lire à voix haute ».") {
+        SwitchRow("Bulle de lecture 🔊", s.readBubble) { v -> update { it.copy(readBubble = v) } }
+        if (s.readBubble) SwitchRow("Toujours visible (sinon seulement quand du texte est sélectionné)", s.readBubbleAlways) { v ->
+            update { it.copy(readBubbleAlways = v) }
+        }
         SwitchRow("Lecture continue : la suite du texte après la sélection", s.readContinue) { v -> update { it.copy(readContinue = v) } }
         SwitchRow("Indicateur de lecture (le mot lu, en temps réel)", s.readPanel) { v -> update { it.copy(readPanel = v) } }
         Text("Vitesse : ${"%.1f".format(s.readRate)}×", style = MaterialTheme.typography.labelLarge)
@@ -660,12 +663,11 @@ private fun ReadingCard(s: Settings) {
     }
 }
 
-/** The phone's voices for one language; tapping one chooses it and lets you hear it. */
+/** High-quality voices for one language (3 women, 3 men); tapping one chooses it and lets you hear it. */
 @Composable
 private fun VoicesCard(s: Settings, lang: Lang) {
     val context = LocalContext.current
-    var voices by remember { mutableStateOf<List<android.speech.tts.Voice>?>(null) }
-    var showAll by remember { mutableStateOf(false) }
+    var voices by remember { mutableStateOf<List<ReadAloud.Choice>?>(null) }
     LaunchedEffect(lang) { ReadAloud.voices(context, lang) { voices = it } }
     val chosen = if (lang == Lang.EN) s.readVoiceEn else s.readVoiceFr
     val sample = if (lang == Lang.EN) "Hello, this is the voice you chose for English." else "Bonjour, voici la voix choisie pour le français."
@@ -673,27 +675,22 @@ private fun VoicesCard(s: Settings, lang: Lang) {
         update { if (lang == Lang.EN) it.copy(readVoiceEn = name) else it.copy(readVoiceFr = name) }
         ReadAloud.speak(context, sample, lang, s.readRate)
     }
-    Section(if (lang == Lang.EN) "Voix anglaise" else "Voix française",
-        "Touchez une voix pour la choisir et l'entendre. « Hors ligne » fonctionne sans Internet.") {
+    Section(if (lang == Lang.EN) "Voix anglaise" else "Voix française", "Voix de haute qualité seulement. Touchez une voix pour la choisir et l'entendre.") {
         val list = voices
         when {
             list == null -> Text("Chargement des voix…", style = MaterialTheme.typography.bodySmall)
-            list.isEmpty() -> Text("Aucune voix installée pour cette langue : touchez « Voix du téléphone » pour en installer.",
-                style = MaterialTheme.typography.bodySmall)
+            list.isEmpty() -> Text("Aucune voix de haute qualité installée pour cette langue : touchez « Voix du téléphone » " +
+                "et installez les données vocales.", style = MaterialTheme.typography.bodySmall)
             else -> {
                 Row(Modifier.fillMaxWidth().clickable { choose("") }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = chosen.isBlank(), onClick = { choose("") })
-                    Text("Voix par défaut du téléphone")
+                    RadioButton(selected = chosen.isBlank() || list.none { it.voice.name == chosen }, onClick = { choose("") })
+                    Text("Automatique (voix par défaut)")
                 }
-                val shown = if (showAll) list else list.take(6)
-                shown.forEachIndexed { i, v ->
-                    Row(Modifier.fillMaxWidth().clickable { choose(v.name) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = chosen == v.name, onClick = { choose(v.name) })
-                        Text(ReadAloud.describe(v, i + 1))
+                list.forEach { c ->
+                    Row(Modifier.fillMaxWidth().clickable { choose(c.voice.name) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == c.voice.name, onClick = { choose(c.voice.name) })
+                        Text(c.label)
                     }
-                }
-                if (list.size > 6) TextButton(onClick = { showAll = !showAll }) {
-                    Text(if (showAll) "Moins de voix" else "Toutes les voix (${list.size})")
                 }
             }
         }
