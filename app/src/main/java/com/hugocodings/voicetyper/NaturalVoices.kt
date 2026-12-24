@@ -117,16 +117,44 @@ object NaturalVoices {
         return OfflineTts(config = config).also { tts = it; DiagnosticLog.add("Voix naturelles chargées (Supertonic 3)") }
     }
 
-    /** One sentence → a 16-bit WAV file. Throws if the model is missing or fails. */
+    /** Why the natural voice could not read the last time (shown in the Lecture tab and the indicator). */
+    @Volatile var lastError: String? = null
+        private set
+
+    /** Voices in the installed model (Supertonic 3 should have 10), or null if it cannot be loaded. */
+    @Volatile var speakers: Int? = null
+        private set
+
+    /**
+     * One sentence → a 16-bit WAV file. Any failure — including the native library not loading, which is an Error,
+     * not an Exception — becomes an IOException with a readable reason, so the reading falls back instead of crashing.
+     */
     suspend fun synthesize(context: Context, text: String, sid: Int, lang: Lang, speed: Float, out: File): File =
         withContext(Dispatchers.Default) {
             if (!installed(context)) throw IOException("voix naturelles non installées")
             lock.withLock {
-                val audio = engine(context).generateWithConfig(text,
-                    GenerationConfig(sid = sid, speed = speed, extra = mapOf("lang" to lang.tag)))
-                if (audio.samples.isEmpty()) throw IOException("synthèse vide")
-                out.writeBytes(wav(audio.samples, audio.sampleRate))
-                out
+                try {
+                    val tts = engine(context)
+                    val count = runCatching { tts.numSpeakers() }.getOrNull()
+                    speakers = count
+                    // a model with fewer voices than expected: stay inside it rather than always falling back to voice 0
+                    val voice = if (count != null && count > 0 && sid >= count) sid % count else sid
+                    val audio = tts.generateWithConfig(text,
+                        GenerationConfig(sid = voice, speed = speed, extra = mapOf("lang" to lang.tag)))
+                    if (audio.samples.isEmpty()) throw IOException("synthèse vide")
+                    out.writeBytes(wav(audio.samples, audio.sampleRate))
+                    lastError = null
+                    out
+                } catch (e: Throwable) {
+                    val why = when (e) {
+                        is UnsatisfiedLinkError -> "moteur de voix absent de l'app (${e.message?.take(80)})"
+                        is IOException -> e.message ?: "erreur"
+                        else -> "${e.javaClass.simpleName}: ${e.message?.take(120)}"
+                    }
+                    lastError = why
+                    DiagnosticLog.add("Voix naturelle : $why")
+                    throw IOException(why)
+                }
             }
         }
 

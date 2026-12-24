@@ -243,10 +243,11 @@ object ReadAloud {
             return
         }
         DiagnosticLog.add("Lecture : voix ${if (local) "naturelle" else "du PC"} indisponible (${why ?: "?"}) : voix Android")
+        val failed = if (local) "voix naturelle" else "PC"
         pc = false
         local = false
         releasePc()
-        set(_state.value.copy(source = "Téléphone (PC : ${why ?: "injoignable"})"))
+        set(_state.value.copy(source = "Voix Android ($failed : ${why ?: "indisponible"})"))
         val st = SettingsRepository.state.value
         engine(ctx) {
             val t = tts ?: return@engine finish()

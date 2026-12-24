@@ -88,7 +88,11 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     git-ignored; never copies libc++_shared.so, Whisper's NDK one is used); ProGuard keeps `com.k2fsa.sherpa.onnx.**`.
     `Settings.readVoices` = "natural" (default) | "pc" | "system", `readNaturalFr/En` (sid). Chain: PC → natural voice
     (if installed) → Android voice, from the same sentence (`fallbackToPhone`, reason in `lastPcError` and the
-    indicator). « Tester la voix du PC » (Lecture tab) calls `PcEngine.tts` once and shows the exact error
+    indicator). « Tester la voix du PC » (Lecture tab) calls `PcEngine.tts` once and shows the exact error. 0.14.1: natural voice failures were silent (Android's default FR female / EN male voice took over, so
+    every choice sounded the same): `NaturalVoices.synthesize` turns any Throwable (UnsatisfiedLinkError included) into
+    an IOException with a reason kept in `lastError` (shown in the Lecture tab and as « Voix Android (voix naturelle :
+    …) » in the indicator); `speakers` = `numSpeakers()` of the loaded model (a sid beyond it wraps instead of the
+    engine's silent sid 0); « Tester la voix naturelle » reports the voice count and timing
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)

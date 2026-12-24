@@ -721,6 +721,27 @@ private fun VoiceEngineCard(s: Settings) {
                 }
             }
         }
+        if (s.readVoices == "natural" && installed) {
+            OutlinedButton(onClick = {
+                status = "Test de la voix naturelle…"
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    status = try {
+                        val f = java.io.File(context.cacheDir, "natural-test.wav")
+                        NaturalVoices.synthesize(context, "Bonjour, ceci est un essai.", s.readNaturalFr, Lang.FR, 1f, f)
+                        f.delete()
+                        "✓ Voix naturelle OK : ${NaturalVoices.speakers ?: "?"} voix dans le modèle, phrase prête en " +
+                            "${(System.currentTimeMillis() - t0) / 100 / 10.0} s"
+                    } catch (e: Exception) {
+                        "✗ La voix naturelle ne fonctionne pas : ${e.message}"
+                    }
+                }
+            }) { Text("Tester la voix naturelle") }
+            NaturalVoices.lastError?.let {
+                Text("Dernier problème : $it (la voix d'Android a pris le relais)", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+        }
         if (s.readVoices == "natural" && installed) for (lang in listOf(Lang.FR, Lang.EN)) {
             val chosen = if (lang == Lang.EN) s.readNaturalEn else s.readNaturalFr
             Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
