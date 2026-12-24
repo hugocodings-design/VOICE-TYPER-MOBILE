@@ -37,6 +37,19 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     The card has preset chips (`Settings.replyPresetId`, default first Courriel) and « Dicter la réponse », which focuses its
     reply field and calls `VoiceAccessibilityService.instance.dictateFromApp(preset)`: the client context then applies to
     any preset (`Pipeline.process(useClient)`); « Corriger avec les termes » reapplies them to the reply text. Both fields have Coller/Copier/Couper (`EditButtons`: selection, else whole text); preset chips sit at the bottom of the card, under the dictation and Courriel buttons. Presets can be deleted (trash icon, never the last one)
+  - Reading aloud + correction (0.11.0, from desktop 0.21): core `ReadAloudText` = port of desktop `reader.clean/split`
+    (links → site, bullets/formatting dropped, wrapped lines joined, sentences ≤ 240 chars), core `Correction` = port of
+    desktop `correction.py` (`pieces`, `plausible`, `compare`, `check` with an optional `Speller`, `apply`, `around`)
+    + `SequenceMatcher` (difflib port), same tests as desktop. App: `ReadAloud` = Android TextToSpeech (phone voices,
+    FR/EN by `guessLang`, `Settings.readRate`, queued pieces, `stop()` immediate; a dictation stops it);
+    `TextCorrector` = Home Connections `POST /v1/correct` (`PcEngine.correct`, only with address + key; 404/unreachable →
+    spell checker only) + `AndroidSpeller` (SpellCheckerSession on its own thread, blocking, own + other language).
+    Entry points: ACTION_PROCESS_TEXT activities in every app's selection menu — `ReadActivity` (« Lire à voix haute »,
+    small window, Arrêter / continue) and `CorrectActivity` (« Corriger »: review list, sure ticked, spell checker's
+    unticked with options; result sent back as EXTRA_PROCESS_TEXT, read-only → clipboard); bubble long-press menu
+    « Lire à voix haute » / « Arrêter la lecture » / « Corriger le texte » (selection else whole field, never a password
+    field; `applyFieldCorrection` rewrites the field only if its text did not change, else clipboard). Card « Lecture et
+    correction » (speed, try the voice, phone TTS settings). Texts are never logged
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)

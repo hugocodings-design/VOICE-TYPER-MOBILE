@@ -41,6 +41,16 @@ class TextInserter(private val context: Context) {
         return setText(node, updated, l.at)
     }
 
+    /** The field's text (empty when it only shows its hint). */
+    fun textOf(node: AccessibilityNodeInfo): String { node.refresh(); return currentText(node) }
+
+    /** Replaces the whole text of [node] (corrected text), cursor at [cursor]. False if the field refuses. */
+    fun replaceAll(node: AccessibilityNodeInfo, text: String, cursor: Int): Boolean {
+        node.refresh()
+        last = null
+        return setText(node, text, cursor)
+    }
+
     private fun currentText(node: AccessibilityNodeInfo): String =
         if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
 

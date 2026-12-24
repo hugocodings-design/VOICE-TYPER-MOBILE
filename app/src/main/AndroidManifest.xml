@@ -16,6 +16,13 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Android 11+: the phone's text-to-speech (« Lire à voix haute ») and spell checker (« Corriger ») -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.service.textservice.SpellCheckerService" />
+        </intent>
         <!-- to pick an app in "Préréglages par application" -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -38,6 +45,35 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- « Lire à voix haute » and « Corriger » in the text-selection menu of every app -->
+        <activity
+            android:name=".ReadActivity"
+            android:exported="true"
+            android:label="@string/read_aloud"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.VoiceTyper.Dialog">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".CorrectActivity"
+            android:exported="true"
+            android:label="@string/correct_text"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

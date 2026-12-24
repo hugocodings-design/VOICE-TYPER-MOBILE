@@ -263,7 +263,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         }
         val pkg = targetPkg
         val menuPkg = pkg ?: rootInActiveWindow?.packageName?.toString()
-        overlay.showMenu(settings.presets, settings.presetFor(menuPkg).id, appLabel(menuPkg), lastDictation.isNotEmpty(), languageName())
+        overlay.showMenu(settings.presets, settings.presetFor(menuPkg).id, appLabel(menuPkg), lastDictation.isNotEmpty(), languageName(),
+            hasText = captureField()?.part?.isNotBlank() == true, reading = ReadAloud.isSpeaking)
     }
 
     override fun onBubbleMoved(x: Int, y: Int) = SettingsRepository.update { it.copy(bubbleX = x, bubbleY = y) }
@@ -277,6 +278,56 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
             return
         }
         startDictation(preset)
+    }
+
+    // ---- reading aloud and correction (desktop 0.21) ----
+
+    /** The selection of the focused field, else its whole text. */
+    private data class FieldCapture(val node: AccessibilityNodeInfo, val full: String, val start: Int, val end: Int) {
+        val part: String get() = full.substring(start, end)
+    }
+
+    private var pendingCorrection: FieldCapture? = null
+
+    private fun captureField(): FieldCapture? {
+        val node = currentTarget() ?: return null
+        if (node.isPassword) return null
+        val full = inserter.textOf(node)
+        if (full.isEmpty()) return null
+        val a = node.textSelectionStart.coerceIn(0, full.length)
+        val b = node.textSelectionEnd.coerceIn(0, full.length)
+        return if (a != b) FieldCapture(node, full, minOf(a, b), maxOf(a, b)) else FieldCapture(node, full, 0, full.length)
+    }
+
+    override fun onMenuRead() {
+        if (ReadAloud.isSpeaking) { ReadAloud.stop(); overlay.showCaption("Lecture arrêtée", 1200); return }
+        val cap = captureField() ?: return overlay.showCaption("Aucun texte à lire dans ce champ", 2000)
+        val s = settings
+        val ok = ReadAloud.speak(this, cap.part, s.language, s.readRate) { msg -> main.post { overlay.showCaption(msg, 4000) } }
+        overlay.showCaption(if (ok) "Lecture… (appui long → Arrêter la lecture)" else "Rien à lire", 2000)
+    }
+
+    override fun onMenuCorrect() {
+        val cap = captureField() ?: return overlay.showCaption("Aucun texte à corriger dans ce champ", 2000)
+        if (cap.part.length > com.hugocodings.voicetyper.core.Correction.MAX_CHARS) {
+            return overlay.showCaption("Texte trop long : sélectionnez au plus deux pages", 3000)
+        }
+        pendingCorrection = cap
+        startActivity(CorrectActivity.forField(this, cap.part))
+    }
+
+    /** Called by [CorrectActivity]: the corrected part goes back into the field it came from, if it did not change. */
+    fun applyFieldCorrection(corrected: String): Boolean {
+        val cap = pendingCorrection ?: return false
+        pendingCorrection = null
+        if (!cap.node.refresh() || inserter.textOf(cap.node) != cap.full) {
+            DiagnosticLog.add("Correction : le champ a changé entre-temps, texte copié")
+            return false
+        }
+        val text = cap.full.substring(0, cap.start) + corrected + cap.full.substring(cap.end)
+        val ok = inserter.replaceAll(cap.node, text, cap.start + corrected.length)
+        DiagnosticLog.add(if (ok) "Correction écrite dans le champ" else "Correction refusée par le champ : texte copié")
+        return ok
     }
 
     override fun onMenuRepaste() {
@@ -306,7 +357,10 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
 
     // ---- dictation ----
 
+    private fun startDictationStopReading() { if (ReadAloud.isSpeaking) ReadAloud.stop() }
+
     private fun startDictation(preset: Preset, note: String = "", fromApp: Boolean = false) {
+        startDictationStopReading() // like desktop: a dictation stops the reading first
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             overlay.showCaption("Autorisez le micro dans Voice Typer", 3000)
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

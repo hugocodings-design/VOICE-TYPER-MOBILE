@@ -469,3 +469,117 @@ class HomePcTest {
         assertEquals("""{"language":null,"hotwords":null,"mode":"auto","sample_rate":16000}""", HomePc.options("auto", " "))
     }
 }
+
+/** Same cases as desktop Voice Typer tests/test_correction.py (0.21). */
+class CorrectionTest {
+    private fun fix(text: String, ai: String, lang: Lang = Lang.FR, keep: Set<String> = emptySet(), onlySure: Boolean = true): String {
+        val spans = Correction.pieces(text)
+        assertEquals(1, spans.size, "pieces of $text")
+        val found = Correction.check(text, spans, listOf(ai), lang, keep)
+        return Correction.apply(text, found.filter { it.sure || !onlySure })
+    }
+
+    @Test fun correctionsAreKept() {
+        listOf(
+            Triple("Je vous envoi le contrat signer.", "Je vous envoie le contrat signé.", Lang.FR),
+            Triple("il ma dit que ses la", "il m'a dit que c'est là.", Lang.FR),
+            Triple("Il faut que je fait le suivi aujourdhui.", "Il faut que je fasse le suivi aujourd'hui.", Lang.FR),
+            Triple("Pouvez vous venir ?", "Pouvez-vous venir ?", Lang.FR),
+            Triple("Je vais aller magasin.", "Je vais aller au magasin.", Lang.FR),
+            Triple("The terminals was delivered to there office.", "The terminals were delivered to their office.", Lang.EN),
+        ).forEach { (text, ai, lang) -> assertEquals(ai, fix(text, ai, lang), text) }
+    }
+
+    @Test fun otherWordingNumbersAndNamesAreRefused() {
+        listOf(
+            "Ça va prendre 3 jours." to "Ça va prendre trois jours.",
+            "Le total est de 1 250,50 $." to "Le total est de 1 250,05 $.",
+            "On va avoir du fun pis on rit." to "On va s'amuser et on rit.",
+            "Merci." to "Merci. N'hésitez pas à me contacter.",
+            "J'ai parlé à Tremblay." to "J'ai parlé à Tremblé.",
+            "Le total est 1250." to "Le total est \$1250.",
+            "Écrivez à info@exemple.ca." to "Écrivez à infos@exemple.ca.",
+            "Ces documents sont prêts." to "ces documents sont prêts.",
+            "Quand venez-vous?" to "Quand venez-vous ?",
+        ).forEach { (text, ai) -> assertEquals(text, fix(text, ai, onlySure = false), text) }
+    }
+
+    @Test fun dictionaryWordsNeverChange() {
+        assertEquals("Le terminal moneri est là.", fix("Le terminale moneri est là.", "Le terminal money est là.", keep = setOf("moneri")))
+    }
+
+    @Test fun halfOfARewordingIsNotTicked() {
+        val text = "Mon collègue vas vous contacter vendredi."
+        assertEquals(text, fix(text, "Mon collègue vous contactera vendredi."))
+    }
+
+    @Test fun rulesForWhatTheAiRephrases() {
+        assertEquals("Quand est-ce que vous venez ?", fix("Quand est ce que vous venez ?", "Quand venez-vous ?"))
+        assertEquals("Ça ça va.", fix("Ça sa va.", "Ça cela va."))
+    }
+
+    @Test fun layoutIsNeverGivenToTheAi() {
+        val text = "Bonjour,\r\n\r\n  - premier point. Deuxième phrase !\r1) suite\u000b> cité\n12 345\n"
+        assertEquals(listOf("Bonjour,", "premier point.", "Deuxième phrase !", "suite", "cité"),
+            Correction.pieces(text).map { (a, b) -> text.substring(a, b) })
+        val long = "mot ".repeat(300)
+        assertTrue(Correction.pieces(long).all { (a, b) -> b - a <= Correction.MAX_PIECE })
+    }
+
+    private class FakeSpeller(vararg val unknown: String) : Correction.Speller {
+        override fun errors(text: String) = unknown.filter { it in text }.map { text.indexOf(it) to text.indexOf(it) + it.length }
+        override fun suggest(word: String) = listOf(word.uppercase(), "autre")
+    }
+
+    @Test fun spellCheckerAddsAndRefuses() {
+        val text = "Le paiment de Zentropay au follow-up."
+        val found = Correction.check(text, Correction.pieces(text), listOf("Le paiement de Zentropay au follow-up."), Lang.FR,
+            emptySet(), FakeSpeller("paiment", "Zentropay", "follow-up"), FakeSpeller("Zentropay"))
+        assertEquals(listOf(listOf("paiment", "paiement", true, "paiment"), listOf("Zentropay", "ZENTROPAY", false, "Zentropay")),
+            found.map { listOf(it.old, it.new, it.sure, it.unknown) })
+        // the AI may not write a word that does not exist
+        assertEquals(emptyList(), Correction.check("Très satisfaite.", listOf(0 to 16), listOf("Très satisfisée."), Lang.FR,
+            emptySet(), FakeSpeller("satisfisée")))
+    }
+
+    @Test fun contextOfACorrection() {
+        val text = "Première ligne\nJe vous envoi le contrat\nfin"
+        assertEquals("Je vous " to " le contrat", Correction.around(text, 23, 28))
+        assertEquals("" to "", Correction.around("mot", 0, 3))
+    }
+
+    @Test fun sequenceMatcherLikeDifflib() {
+        assertEquals(0.75, SequenceMatcher.ofStrings("abcd", "bcde").ratio(), 1e-9)
+        val ops = SequenceMatcher("qabxcd".toList(), "abycdf".toList()).opcodes().map { it.tag }
+        assertEquals(listOf("delete", "equal", "replace", "equal", "insert"), ops)
+    }
+}
+
+/** Same cases as desktop Voice Typer tests/test_reader.py (clean / split). */
+class ReadAloudTextTest {
+    private fun said(t: String) = ReadAloudText.split(t).map { it.first }
+
+    @Test fun cleanLinksBulletsAndWrappedLines() {
+        assertEquals("Voir exemple.com", ReadAloudText.clean("Voir https://www.exemple.com/page?id=3&x=1."))
+        assertEquals("Le client a confirmé que tout est reçu.\nMerci", ReadAloudText.clean("Le client a confirmé\nque tout est reçu.\nMerci"))
+        assertEquals("premier\ndeuxième\ntroisième", ReadAloudText.clean("- premier\n- deuxième\n• troisième"))
+        assertEquals("Important : code", ReadAloudText.clean("**Important** 🎉 : `code`"))
+        assertEquals("Titre\nsuite", ReadAloudText.clean("Titre\n\nsuite"))
+        assertEquals("Jean-Pierre a payé 250 $ (3,5 %).", ReadAloudText.clean("Jean-Pierre a payé 250 $ (3,5 %)."))
+    }
+
+    @Test fun splitSentencesAndParagraphs() {
+        assertEquals(listOf("Bonjour." to false, "Ça va ?" to true, "Merci !" to true), ReadAloudText.split("Bonjour. Ça va ?\nMerci !"))
+        assertEquals(listOf("M. Tremblay est là.", "Il attend."), said("M. Tremblay est là. Il attend."))
+        assertEquals(listOf("Le total est de 3.5 % à 14 h."), said("Le total est de 3.5 % à 14 h."))
+        assertEquals(emptyList(), said("…  \n ---\n !"))
+    }
+
+    @Test fun longTextIsCutWithoutLosingAWord() {
+        val text = "alpha bravo, charlie delta ".repeat(60)
+        val pieces = said(text)
+        assertTrue(pieces.all { it.length <= ReadAloudText.MAX_CHARS } && pieces.size > 5)
+        assertEquals(text.split(" ").filter { it.isNotEmpty() }, pieces.joinToString(" ").split(" ").filter { it.isNotEmpty() })
+        assertEquals("x".repeat(700), said("x".repeat(700)).joinToString(""))
+    }
+}

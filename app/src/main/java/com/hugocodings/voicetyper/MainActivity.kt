@@ -63,6 +63,7 @@ import com.hugocodings.voicetyper.core.Symbols
 import com.hugocodings.voicetyper.core.VoiceCommands
 import com.hugocodings.voicetyper.core.Text as CoreText
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val Green = Color(0xFF22C55E)
 private val PRESET_COLORS = listOf(0xFF22C55E, 0xFF3B82F6, 0xFFF59E0B, 0xFFA855F7, 0xFFEC4899, 0xFF14B8A6, 0xFF6B7280)
@@ -105,6 +106,7 @@ private fun Screen() {
             item { AppRulesCard(s, onAdd = { pickingApp = true }) }
             item { VocabularyCard(s) }
             item { DictionaryCard(s) }
+            item { ReadCorrectCard(s) }
             item { SignatureCard(s) }
             item { BubbleCard(s) }
             item { CommandsCard() }
@@ -487,6 +489,37 @@ private fun PresetDialog(initial: Preset, isNew: Boolean, onDismiss: () -> Unit)
             }
         },
     )
+}
+
+// ---------------- reading aloud / correction (desktop 0.21) ----------------
+
+@Composable
+private fun ReadCorrectCard(s: Settings) {
+    val context = LocalContext.current
+    val speaking by ReadAloud.speaking.collectAsStateWithLifecycle()
+    var hint by remember { mutableStateOf<String?>(null) }
+    Section("Lecture et correction", "Comme sur Voice Typer PC. Sélectionnez du texte dans n'importe quelle application : " +
+        "le menu de sélection propose « Lire à voix haute » et « Corriger » (sous ⋮ si les choix sont nombreux). Dans un " +
+        "champ de texte, l'appui long sur la bulle les propose aussi, pour la sélection ou tout le champ.") {
+        Text("Vitesse de lecture : ${"%.1f".format(s.readRate)}×", style = MaterialTheme.typography.labelLarge)
+        Slider(s.readRate, { v -> update { it.copy(readRate = (v * 10).roundToInt() / 10f) } }, valueRange = 0.5f..2f, steps = 14)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                if (speaking) ReadAloud.stop()
+                else ReadAloud.speak(context, "Bonjour, ceci est la voix de lecture de Voice Typer. Hello, this is the English voice.",
+                    s.language, s.readRate) { msg -> hint = msg }
+            }) { Text(if (speaking) "Arrêter" else "Essayer la voix") }
+            TextButton(onClick = {
+                runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { hint = "Paramètres → Gestion générale → Synthèse vocale" }
+            }) { Text("Voix du téléphone…") }
+        }
+        Text("Lecture : voix du téléphone (installez les voix française et anglaise dans Synthèse vocale pour la lecture hors " +
+            "ligne). Correction : l'IA d'écriture du PC (Home Connections, carte Moteur) corrige les fautes sans changer vos " +
+            "mots ; le correcteur orthographique du téléphone ajoute ses propositions, décochées. Sans le PC, seul ce correcteur.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 @Composable

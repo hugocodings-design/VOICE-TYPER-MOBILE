@@ -35,6 +35,8 @@ class OverlayController(private val context: Context, private val callbacks: Cal
         fun onMenuRepaste()
         fun onMenuHideHere()
         fun onMenuToggleLanguage()
+        fun onMenuRead()
+        fun onMenuCorrect()
     }
 
     private val wm: WindowManager = context.getSystemService(WindowManager::class.java)!!
@@ -159,7 +161,8 @@ class OverlayController(private val context: Context, private val callbacks: Cal
     // ---- long-press menu ----
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
-    fun showMenu(presets: List<Preset>, currentId: String, appLabel: String, hasLast: Boolean, language: String) {
+    fun showMenu(presets: List<Preset>, currentId: String, appLabel: String, hasLast: Boolean, language: String,
+                 hasText: Boolean = false, reading: Boolean = false) {
         hideMenu()
         val list = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -197,6 +200,9 @@ class OverlayController(private val context: Context, private val callbacks: Cal
             })
         }
         list.addView(item("🌐  Langue : $language (toucher pour changer)", null) { hideMenu(); callbacks.onMenuToggleLanguage() })
+        if (reading) list.addView(item("■  Arrêter la lecture", null) { hideMenu(); callbacks.onMenuRead() })
+        else if (hasText) list.addView(item("🔊  Lire à voix haute", null) { hideMenu(); callbacks.onMenuRead() })
+        if (hasText) list.addView(item("✓  Corriger le texte", null) { hideMenu(); callbacks.onMenuCorrect() })
         if (hasLast) list.addView(item("↺  Recoller la dernière dictée", null) { hideMenu(); callbacks.onMenuRepaste() })
         list.addView(item("✕  Masquer la bulle ici", null) { hideMenu(); callbacks.onMenuHideHere() })
 

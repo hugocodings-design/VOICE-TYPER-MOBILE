@@ -56,6 +56,8 @@ data class Settings(
     /** Home Connections key (`Authorization: Bearer`, the same for every app). Address + key → [HomePc]; the older
      *  key-less server through Tailscale is retired, so the PC engine needs both. */
     val pcKey: String = "",
+    /** « Lire à voix haute »: speech rate of the phone's voice (1 = normal). */
+    val readRate: Float = 1.0f,
     /** Only use the on-device recognizer (nothing leaves the phone). */
     val offlineOnly: Boolean = true,
     val haptics: Boolean = true,

@@ -226,6 +226,34 @@ object PcEngine {
         }
     }
 
+    /**
+     * « Corriger mon texte » (desktop 0.21): each sentence with its mistakes fixed by the home PC's writing AI
+     * (`POST /v1/correct` {"writing_model": null, "sentences": […], "language": "fr"} → {"sentences": […]}).
+     * An older Home Connections answers 404 → IOException. Texts are never logged.
+     */
+    suspend fun correct(address: String, key: String, sentences: List<String>, lang: String): List<String> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("writing_model", JSONObject.NULL).put("sentences", org.json.JSONArray(sentences))
+            .put("language", lang).toString().toByteArray()
+        val conn = open(address, "/v1/correct", connectMs = 5000, readMs = 70_000, key = key)
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setFixedLengthStreamingMode(body.size)
+            try {
+                conn.outputStream.use { it.write(body) }
+            } catch (e: IOException) {
+                throw IOException(describeConnect(e))
+            }
+            val out = JSONObject(read(conn)).optJSONArray("sentences")
+                ?: throw IOException("réponse du PC illisible")
+            if (out.length() != sentences.size) throw IOException("réponse du PC incomplète")
+            List(out.length()) { out.getString(it) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun open(address: String, path: String, connectMs: Int, readMs: Int, key: String): HttpURLConnection {
         if (key.isBlank()) throw IOException("clé du PC manquante (Home Connections : onglet Connexion → « Copier la clé »)")
         val base = HomePc.baseUrl(address)
