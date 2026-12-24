@@ -10,7 +10,10 @@ import android.speech.tts.Voice
 import com.hugocodings.voicetyper.core.Lang
 import com.hugocodings.voicetyper.core.Pipeline
 import com.hugocodings.voicetyper.core.ReadAloudText
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
@@ -29,6 +32,7 @@ object ReadAloud {
         val index: Int = 0,              // piece being said
         val wordStart: Int = -1,         // word being said, in pieces[index]
         val wordEnd: Int = -1,
+        val source: String = "",         // « Camille · PC » or « Téléphone »
     ) {
         val piece: String get() = pieces.getOrElse(index) { "" }
     }
@@ -105,9 +109,129 @@ object ReadAloud {
         override fun onError(id: String, errorCode: Int) { main.post { if (ours(id) != null) finish() } }
     }
 
-    private fun finish() { tts?.stop(); set(State()) }
+    private fun finish() {
+        tts?.stop()
+        releasePc()
+        set(State())
+    }
+
+    // ---- the home PC's AI voices (Qwen3-TTS through Home Connections) ----
+
+    /** The PC's voices: the same 3 women + 3 men per language as TalkTome (pc_server/qwen_voices.json). */
+    data class PcVoice(val id: String, val name: String, val female: Boolean, val lang: Lang)
+
+    val PC_VOICES = listOf(
+        PcVoice("qwen3-fr-f1", "Camille", true, Lang.FR), PcVoice("qwen3-fr-f2", "Élise", true, Lang.FR),
+        PcVoice("qwen3-fr-f3", "Margaux", true, Lang.FR), PcVoice("qwen3-fr-m1", "Julien", false, Lang.FR),
+        PcVoice("qwen3-fr-m2", "Antoine", false, Lang.FR), PcVoice("qwen3-fr-m3", "Mathis", false, Lang.FR),
+        PcVoice("qwen3-en-f1", "Olivia", true, Lang.EN), PcVoice("qwen3-en-f2", "Grace", true, Lang.EN),
+        PcVoice("qwen3-en-f3", "Hannah", true, Lang.EN), PcVoice("qwen3-en-m1", "Daniel", false, Lang.EN),
+        PcVoice("qwen3-en-m2", "James", false, Lang.EN), PcVoice("qwen3-en-m3", "Ethan", false, Lang.EN),
+    )
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private var appContext: Context? = null
+    private var pc = false                 // this reading uses the PC's voice
+    private var pcVoice = ""
+    private var pcLang = Lang.FR
+    private var pcRate = 1f
+    private var player: android.media.MediaPlayer? = null
+    private var playerIndex = -1
+    private val audio = HashMap<Int, kotlinx.coroutines.Deferred<java.io.File>>()
+
+    private fun releasePc() {
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null; playerIndex = -1
+        scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+        audio.clear()
+        appContext?.cacheDir?.listFiles { f -> f.name.startsWith("read-") && f.name.endsWith(".wav") }?.forEach { it.delete() }
+    }
+
+    /** The sentence's audio from the PC, asked once (the next ones are prepared while one plays). */
+    private fun audioFor(index: Int): kotlinx.coroutines.Deferred<java.io.File> = audio.getOrPut(index) {
+        val text = _state.value.pieces.getOrNull(index).orEmpty()
+        val my = session
+        val s = SettingsRepository.state.value
+        val dir = appContext?.cacheDir ?: java.io.File("/tmp")
+        scope.async(kotlinx.coroutines.Dispatchers.IO) {
+            val bytes = PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate)
+            java.io.File(dir, "read-$my-$index.wav").apply { writeBytes(bytes) }
+        }
+    }
+
+    private fun playPc(index: Int) {
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null; playerIndex = -1
+        val s = _state.value
+        val piece = s.pieces.getOrNull(index) ?: return finish()
+        set(s.copy(index = index, paused = false, wordStart = -1, wordEnd = -1))
+        val my = session
+        scope.launch {
+            val file = try {
+                audioFor(index).await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (session == my) fallbackToPhone(index, e.message)
+                return@launch
+            }
+            if (session != my || _state.value.index != index || _state.value.paused) return@launch
+            val mp = android.media.MediaPlayer()
+            try {
+                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                mp.setDataSource(file.path)
+                mp.prepare()
+            } catch (e: Exception) {
+                mp.release()
+                fallbackToPhone(index, "audio du PC illisible")
+                return@launch
+            }
+            player = mp; playerIndex = index
+            mp.setOnCompletionListener { if (session == my) onPcDone(index) }
+            mp.start()
+            for (next in index + 1..index + 2) if (next < _state.value.pieces.size) audioFor(next)
+            while (isActive && player === mp) {       // word being said, estimated (the AI voice reports none)
+                runCatching {
+                    if (mp.isPlaying && mp.duration > 0) {
+                        ReadAloudText.wordAt(piece, mp.currentPosition.toDouble() / mp.duration)?.let { (a, b) ->
+                            val st = _state.value
+                            if (st.index == index && !st.paused && (st.wordStart != a)) set(st.copy(wordStart = a, wordEnd = b))
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(80)
+            }
+        }
+    }
+
+    private fun onPcDone(i: Int) {
+        val s = _state.value
+        if (!s.active || s.paused || s.index != i) return
+        if (i + 1 >= s.pieces.size) { finish(); return }
+        val pause = if (paragraphEnds.getOrElse(i) { false }) 300L else 0L
+        main.postDelayed({ if (_state.value.active && !_state.value.paused && _state.value.index == i) playPc(i + 1) }, pause)
+    }
+
+    /** The PC does not answer: the same reading goes on with the phone's voice, from the same sentence. */
+    private fun fallbackToPhone(index: Int, why: String?) {
+        DiagnosticLog.add("Lecture : voix du PC indisponible (${why ?: "?"}) : voix du téléphone")
+        val ctx = appContext ?: return finish()
+        pc = false
+        releasePc()
+        set(_state.value.copy(source = "Téléphone (PC : ${why ?: "injoignable"})"))
+        val st = SettingsRepository.state.value
+        engine(ctx) {
+            val t = tts ?: return@engine finish()
+            applyVoice(t, pcLang, if (pcLang == Lang.EN) st.readVoiceEn else st.readVoiceFr)
+            t.setSpeechRate(pcRate.coerceIn(0.5f, 2.5f))
+            if (_state.value.active) play(index, 0)
+        }
+    }
 
     private fun play(index: Int, from: Int) {
+        if (pc) return playPc(index)
         val t = tts ?: return finish()
         val s = _state.value
         val piece = s.pieces.getOrNull(index) ?: return finish()
@@ -135,6 +259,24 @@ object ReadAloud {
         if (split.isEmpty()) return false
         val lang = Pipeline.guessLang(text, fallback ?: Lang.FR)
         val s = SettingsRepository.state.value
+        appContext = context.applicationContext
+        if (s.readWithPc && com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)) {
+            tts?.stop()
+            releasePc()
+            pc = true
+            pcLang = lang
+            pcRate = rate
+            pcVoice = (if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr)
+                .takeIf { id -> PC_VOICES.any { it.id == id && it.lang == lang } } ?: PC_VOICES.first { it.lang == lang }.id
+            session = System.nanoTime()
+            paragraphEnds = split.map { it.second }
+            val name = PC_VOICES.first { it.id == pcVoice }.name
+            set(State(active = true, pieces = split.map { it.first }, source = "$name · PC"))
+            playPc(0)
+            DiagnosticLog.add("Lecture : ${split.size} morceaux, ${lang.tag}, voix IA du PC")
+            return true
+        }
+        pc = false
         engine(context) {
             val t = tts ?: return@engine onUnavailable("Aucune voix de synthèse sur ce téléphone (Paramètres → Synthèse vocale).")
             applyVoice(t, lang, if (lang == Lang.EN) s.readVoiceEn else s.readVoiceFr)?.let { msg -> onUnavailable(msg); return@engine }
@@ -142,7 +284,7 @@ object ReadAloud {
             t.stop()
             session = System.nanoTime()
             paragraphEnds = split.map { it.second }
-            set(State(active = true, pieces = split.map { it.first }))
+            set(State(active = true, pieces = split.map { it.first }, source = "Téléphone"))
             play(0, 0)
             DiagnosticLog.add("Lecture : ${split.size} morceaux, ${lang.tag}")
         }
@@ -169,6 +311,11 @@ object ReadAloud {
     fun pause() {
         val s = _state.value
         if (!s.active || s.paused) return
+        if (pc) {
+            runCatching { player?.pause() }
+            set(s.copy(paused = true))
+            return
+        }
         tts?.stop()
         // resume at the word being said (or the start of the piece)
         set(s.copy(paused = true, wordStart = maxOf(s.wordStart, offset).coerceAtMost(s.piece.length)))
@@ -177,6 +324,11 @@ object ReadAloud {
     fun resume() {
         val s = _state.value
         if (!s.active || !s.paused) return
+        if (pc) {
+            val p = player
+            if (p != null && playerIndex == s.index) { set(s.copy(paused = false)); runCatching { p.start() } } else playPc(s.index)
+            return
+        }
         play(s.index, if (s.wordStart >= 0) s.wordStart else 0)
     }
 
@@ -187,7 +339,10 @@ object ReadAloud {
         val s = _state.value
         if (!s.active) return
         val target = (s.index + by).coerceIn(0, s.pieces.size - 1)
-        if (s.paused) set(s.copy(index = target, wordStart = -1, wordEnd = -1)) else play(target, 0)
+        if (s.paused) {
+            if (pc) { player?.let { runCatching { it.stop() }; it.release() }; player = null; playerIndex = -1 }
+            set(s.copy(index = target, wordStart = -1, wordEnd = -1))
+        } else play(target, 0)
     }
 
     fun stop() {

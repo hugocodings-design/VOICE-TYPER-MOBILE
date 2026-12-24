@@ -70,6 +70,14 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     (see-through layer for one touch, 10 s) → `readAt` = deepest visible node with text at that point in the top app
     window, else its block's leaf texts (Messenger, where nothing can be selected); long press = whole screen
     (`leafTexts` of the top app window). Hidden during a dictation
+  - PC AI voices (0.13.2): `Settings.readWithPc` + `readPcVoiceFr/En` (ids `qwen3-fr-f1`…, `ReadAloud.PC_VOICES` = the
+    same 3 women + 3 men per language as TalkTome, names from its sherpa_tts_service.dart). `PcEngine.tts` = Home
+    Connections `POST /v1/tts` {"kind":"qwen3","voice","text","speed","mood":"neutral","lang"} → TalkTome Boost →
+    Qwen3-TTS (GPU) → 16-bit WAV (422 = Qwen3-TTS missing, 502/503 = Boost down). `ReadAloud` PC mode: one request per
+    piece, the next 2 prefetched while one plays (cache `read-<session>-<i>.wav`, deleted at the end), MediaPlayer;
+    word highlight estimated by core `ReadAloudText.wordAt` (letters + pauses, like desktop `pacing`); pause = player
+    pause; any failure → same reading continues with the phone voice from that piece (`fallbackToPhone`). State
+    `source` (« Camille · PC » / « Téléphone ») shown in the indicator header
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)

@@ -575,6 +575,15 @@ class ReadAloudTextTest {
         assertEquals(emptyList(), said("…  \n ---\n !"))
     }
 
+    @Test fun wordAtEstimatesTheWordBeingSaid() {
+        val t = "Bonjour Marc, voici le contrat."
+        fun w(f: Double) = ReadAloudText.wordAt(t, f)!!.let { (a, b) -> t.substring(a, b) }
+        assertEquals("Bonjour", w(0.0))
+        assertEquals("contrat", w(1.0))
+        assertEquals("voici", w(0.5))
+        assertEquals(null, ReadAloudText.wordAt("…", 0.5))
+    }
+
     @Test fun longTextIsCutWithoutLosingAWord() {
         val text = "alpha bravo, charlie delta ".repeat(60)
         val pieces = said(text)

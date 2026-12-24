@@ -134,6 +134,7 @@ private fun Screen() {
                 }
                 Tab.READING -> {
                     item { ReadingCard(s) }
+                    item { PcVoicesCard(s) }
                     item { VoicesCard(s, Lang.FR) }
                     item { VoicesCard(s, Lang.EN) }
                 }
@@ -663,6 +664,36 @@ private fun ReadingCard(s: Settings) {
     }
 }
 
+/** « Voix IA du PC »: Qwen3-TTS on the home PC's graphics card (Home Connections), 3 women + 3 men per language. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PcVoicesCard(s: Settings) {
+    val context = LocalContext.current
+    val ready = com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)
+    Section("Voix IA du PC", "Les voix de TalkTome (Qwen3-TTS), calculées par la carte graphique du PC de la maison via " +
+        "Home Connections — bien plus naturelles. PC éteint ou injoignable : la voix du téléphone prend le relais. " +
+        "La première phrase peut prendre quelques secondes, le temps que la voix se charge.") {
+        SwitchRow("Lire avec les voix IA du PC", s.readWithPc) { v -> update { it.copy(readWithPc = v) } }
+        if (!ready) Text("Entrez d'abord l'adresse et la clé du PC : onglet Dictée → Moteur → PC (boosté).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (s.readWithPc) for (lang in listOf(Lang.FR, Lang.EN)) {
+            val chosen = if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr
+            Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ReadAloud.PC_VOICES.filter { it.lang == lang }.forEach { v ->
+                    FilterChip(selected = chosen == v.id, onClick = {
+                        update { if (lang == Lang.EN) it.copy(readPcVoiceEn = v.id) else it.copy(readPcVoiceFr = v.id) }
+                        val sample = if (lang == Lang.EN) "Hello, I'm ${v.name}, your reading voice." else "Bonjour, je suis ${v.name}, votre voix de lecture."
+                        main.postDelayed({ ReadAloud.speak(context, sample, lang, s.readRate) }, 150)
+                    }, label = { Text((if (v.female) "♀ " else "♂ ") + v.name) })
+                }
+            }
+        }
+    }
+}
+
+private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
 /** High-quality voices for one language (3 women, 3 men); tapping one chooses it and lets you hear it. */
 @Composable
 private fun VoicesCard(s: Settings, lang: Lang) {
@@ -675,7 +706,8 @@ private fun VoicesCard(s: Settings, lang: Lang) {
         update { if (lang == Lang.EN) it.copy(readVoiceEn = name) else it.copy(readVoiceFr = name) }
         ReadAloud.speak(context, sample, lang, s.readRate)
     }
-    Section(if (lang == Lang.EN) "Voix anglaise" else "Voix française", "Voix de haute qualité seulement. Touchez une voix pour la choisir et l'entendre.") {
+    Section(if (lang == Lang.EN) "Voix anglaise du téléphone" else "Voix française du téléphone",
+        "Voix de haute qualité seulement (aussi utilisées si le PC ne répond pas). Touchez une voix pour la choisir et l'entendre.") {
         val list = voices
         when {
             list == null -> Text("Chargement des voix…", style = MaterialTheme.typography.bodySmall)

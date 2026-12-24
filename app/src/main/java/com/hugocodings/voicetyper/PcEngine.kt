@@ -254,6 +254,37 @@ object PcEngine {
         }
     }
 
+    /**
+     * One sentence read by the home PC's AI voice: Home Connections `POST /v1/tts` → TalkTome Boost → Qwen3-TTS on the
+     * graphics card ({"kind":"qwen3","voice":"qwen3-fr-f1","text",…}) → 16-bit WAV bytes. The text is not logged.
+     */
+    suspend fun tts(address: String, key: String, text: String, voice: String, lang: String, speed: Float): ByteArray =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("kind", "qwen3").put("voice", voice).put("text", text).put("speed", speed.toDouble())
+                .put("mood", "neutral").put("lang", lang).toString().toByteArray()
+            val conn = open(address, "/v1/tts", connectMs = 5000, readMs = 120_000, key = key)
+            try {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setFixedLengthStreamingMode(body.size)
+                try {
+                    conn.outputStream.use { it.write(body) }
+                } catch (e: IOException) {
+                    throw IOException(describeConnect(e))
+                }
+                val status = try { conn.responseCode } catch (e: IOException) { throw IOException(describeConnect(e)) }
+                if (status !in 200..299) throw IOException(when (status) {
+                    422 -> "voix IA indisponible sur le PC (Qwen3-TTS de TalkTome Boost)"
+                    502, 503 -> "voix du PC non démarrées (TalkTome Boost)"
+                    else -> HomePc.describeStatus(status)
+                })
+                conn.inputStream.use { it.readBytes() }.also { if (it.size < 100) throw IOException("audio vide reçu du PC") }
+            } finally {
+                conn.disconnect()
+            }
+        }
+
     private fun open(address: String, path: String, connectMs: Int, readMs: Int, key: String): HttpURLConnection {
         if (key.isBlank()) throw IOException("clé du PC manquante (Home Connections : onglet Connexion → « Copier la clé »)")
         val base = HomePc.baseUrl(address)

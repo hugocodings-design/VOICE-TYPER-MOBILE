@@ -61,6 +61,10 @@ data class Settings(
     /** Android voice names chosen in the Lecture tab ("" = the phone's default voice for the language). */
     val readVoiceFr: String = "",
     val readVoiceEn: String = "",
+    /** « Voix IA du PC »: read with the home PC's Qwen3-TTS voices (Home Connections /v1/tts), phone voice as backup. */
+    val readWithPc: Boolean = false,
+    val readPcVoiceFr: String = "qwen3-fr-f1",
+    val readPcVoiceEn: String = "qwen3-en-f1",
     /** Reading bubble (🔊) while text is selected anywhere. */
     val readBubble: Boolean = true,
     /** Reading bubble always on screen (true) or only while text is selected (false). */

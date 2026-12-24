@@ -45,6 +45,7 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
     private var sentence: TextView? = null
     private var playButton: TextView? = null
     private var continuousButton: TextView? = null
+    private var headerView: TextView? = null
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics).toInt()
 
@@ -189,6 +190,7 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
             span.setSpan(StyleSpan(Typeface.BOLD), s.wordStart, s.wordEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         sentence?.text = span
+        headerView?.text = if (s.source.isBlank()) "🔊  Lecture" else "🔊  Lecture · ${s.source}"
         playButton?.text = if (s.paused) "▶" else "⏸"
         continuousButton?.text = if (continuous) "Continu ✓" else "Continu ✗"
         continuousButton?.alpha = if (continuous) 1f else 0.6f
@@ -227,13 +229,13 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = dp(56)
         }
-        panel = root; sentence = line; playButton = play; continuousButton = cont
+        panel = root; sentence = line; playButton = play; continuousButton = cont; headerView = header
         runCatching { wm.addView(root, p) }.onFailure { panel = null; DiagnosticLog.add("Indicateur de lecture refusé (${it.javaClass.simpleName})") }
     }
 
     fun hidePanel() {
         panel?.let { if (it.isAttachedToWindow) runCatching { wm.removeView(it) } }
-        panel = null; sentence = null; playButton = null; continuousButton = null
+        panel = null; sentence = null; playButton = null; continuousButton = null; headerView = null
     }
 
     fun hideAll() { cancelPick(); hideBubble(); hidePanel() }

@@ -72,4 +72,29 @@ object ReadAloudText {
         }
         return pieces
     }
+
+    private val WORD_RE = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}'’\\-]*")
+
+    /**
+     * The word being said when [fraction] (0…1) of a piece's audio has played — for voices that do not report words
+     * (the PC's AI voices), like desktop `pacing.word_times`: each word weighs its letters + 1, a comma adds a short
+     * pause, a full stop a longer one.
+     */
+    fun wordAt(piece: String, fraction: Double): Pair<Int, Int>? {
+        val words = WORD_RE.findAll(piece).toList()
+        if (words.isEmpty()) return null
+        val weights = words.map { m ->
+            val after = piece.substring(m.range.last + 1).trimStart().firstOrNull()
+            m.value.length + 1.0 + when (after) { ',', ';', ':' -> 3.0; '.', '!', '?', '…' -> 5.0; else -> 0.0 }
+        }
+        val total = weights.sum()
+        var acc = 0.0
+        val target = fraction.coerceIn(0.0, 1.0) * total
+        for ((i, m) in words.withIndex()) {
+            acc += weights[i]
+            if (acc >= target) return m.range.first to m.range.last + 1
+        }
+        val last = words.last()
+        return last.range.first to last.range.last + 1
+    }
 }
