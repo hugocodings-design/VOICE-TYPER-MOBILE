@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * runs the dictation and writes the result into that field with the app's preset.
  */
 class VoiceAccessibilityService : AccessibilityService(), OverlayController.Callbacks, SpeechEngine.Listener,
-    AudioCapture.Listener {
+    AudioCapture.Listener, ReadingOverlay.Callbacks {
 
     private val scope = MainScope()
     private val main = Handler(Looper.getMainLooper())
@@ -119,9 +119,22 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
 
     private val settings get() = SettingsRepository.current
 
+    private lateinit var reading: ReadingOverlay
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         SettingsRepository.init(this)
+        reading = ReadingOverlay(this, this)
+        scope.launch {
+            kotlinx.coroutines.flow.combine(ReadAloud.state, SettingsRepository.state) { r, st -> r to st }.collect { (r, st) ->
+                reading.update(r, st.readContinue, st.readPanel)
+                when {
+                    r.active -> reading.showBubble(st.readBubbleX, st.readBubbleY, reading = true)
+                    selection == null -> reading.hideBubble()
+                    else -> reading.showBubble(st.readBubbleX, st.readBubbleY, reading = false)
+                }
+            }
+        }
         overlay = OverlayController(this, this)
         speech = SpeechEngine(this, this)
         capture = AudioCapture(this)
@@ -176,6 +189,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> { onSelection(event); refreshBubble() }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { forgetSelectionSoon(); refreshBubble() }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
                 val src = event.source
                 if (src != null && src.isEditable) setTarget(src)
@@ -281,6 +296,77 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         startDictation(preset)
     }
 
+    // ---- reading bubble: text selected anywhere ----
+
+    /** The text selected right now in any app (accessibility selection events), for the reading bubble. */
+    private data class Selection(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
+
+    private var selection: Selection? = null
+    private var readingRest: String? = null          // what « Continu » adds after the selection
+    private var readingSelectionPieces = 0
+    private val forgetSelection = Runnable {
+        selection = null
+        if (!ReadAloud.isSpeaking && ::reading.isInitialized) reading.hideBubble()
+    }
+
+    private fun forgetSelectionSoon() { main.removeCallbacks(forgetSelection); main.postDelayed(forgetSelection, 1200) }
+
+    private fun onSelection(event: AccessibilityEvent) {
+        val node = event.source
+        val text = node?.text?.toString()
+        var a = event.fromIndex; var b = event.toIndex
+        if (node != null && (a < 0 || b < 0)) { a = node.textSelectionStart; b = node.textSelectionEnd }
+        val s = settings
+        if (node == null || text.isNullOrEmpty() || node.isPassword || a == b || !s.readBubble) { forgetSelectionSoon(); return }
+        val start = minOf(a, b).coerceIn(0, text.length)
+        val end = maxOf(a, b).coerceIn(0, text.length)
+        if (start == end || text.substring(start, end).isBlank()) { forgetSelectionSoon(); return }
+        main.removeCallbacks(forgetSelection)
+        selection = Selection(node, text, start, end)
+        if (!busy) reading.showBubble(s.readBubbleX, s.readBubbleY, reading = ReadAloud.isSpeaking)
+    }
+
+    /** The text after [node] in its window (other paragraphs of the page), for « Lecture continue ». */
+    private fun textAfter(node: AccessibilityNodeInfo, limit: Int = 30_000): String {
+        val root = node.window?.root ?: rootInActiveWindow ?: return ""
+        val out = StringBuilder()
+        var found = false
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (out.length > limit || depth > 60) return
+            if (!found && n == node) { found = true; return }
+            if (found && n.childCount == 0 && !n.isPassword) {
+                val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty()) out.append(t).append('\n')
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        runCatching { walk(root, 0) }
+        return out.toString().take(limit)
+    }
+
+    override fun onReadBubbleTap() {
+        if (ReadAloud.isSpeaking) { ReadAloud.stop(); return }
+        val sel = selection ?: return reading.hideBubble()
+        val s = settings
+        val part = sel.text.substring(sel.start, sel.end)
+        readingRest = (sel.text.substring(sel.end) + "\n" + textAfter(sel.node)).trim()
+        readingSelectionPieces = com.hugocodings.voicetyper.core.ReadAloudText.split(part).size
+        val text = if (s.readContinue && !readingRest.isNullOrBlank()) part + "\n" + readingRest else part
+        val ok = ReadAloud.speak(this, text, s.language, s.readRate) { msg -> main.post { overlay.showCaption(msg, 4000) } }
+        if (!ok) overlay.showCaption("Rien à lire dans la sélection", 1500)
+    }
+
+    override fun onReadBubbleMoved(x: Int, y: Int) = SettingsRepository.update { it.copy(readBubbleX = x, readBubbleY = y) }
+
+    override fun onToggleContinuous() {
+        val on = !settings.readContinue
+        SettingsRepository.update { it.copy(readContinue = on) }
+        if (!ReadAloud.isSpeaking) return
+        val rest = readingRest
+        if (on && !rest.isNullOrBlank() && ReadAloud.state.value.pieces.size <= readingSelectionPieces) ReadAloud.append(rest)
+        if (!on && readingSelectionPieces > 0) ReadAloud.truncate(readingSelectionPieces)
+    }
+
     // ---- reading aloud and correction (desktop 0.21) ----
 
     /** The selection of the focused field, else its whole text. */
@@ -304,8 +390,12 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         if (ReadAloud.isSpeaking) { ReadAloud.stop(); overlay.showCaption("Lecture arrêtée", 1200); return }
         val cap = captureField() ?: return overlay.showCaption("Aucun texte à lire dans ce champ", 2000)
         val s = settings
-        val ok = ReadAloud.speak(this, cap.part, s.language, s.readRate) { msg -> main.post { overlay.showCaption(msg, 4000) } }
-        overlay.showCaption(if (ok) "Lecture… (appui long → Arrêter la lecture)" else "Rien à lire", 2000)
+        val rest = cap.full.substring(cap.end).trim()
+        readingRest = rest
+        readingSelectionPieces = com.hugocodings.voicetyper.core.ReadAloudText.split(cap.part).size
+        val text = if (s.readContinue && rest.isNotEmpty()) cap.part + "\n" + rest else cap.part
+        val ok = ReadAloud.speak(this, text, s.language, s.readRate) { msg -> main.post { overlay.showCaption(msg, 4000) } }
+        if (!ok) overlay.showCaption("Rien à lire", 2000)
     }
 
     override fun onMenuCorrect() {
@@ -736,6 +826,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        ReadAloud.stop()
+        if (::reading.isInitialized) reading.hideAll()
         main.removeCallbacks(watchdog)
         running = false
         if (instance === this) instance = null

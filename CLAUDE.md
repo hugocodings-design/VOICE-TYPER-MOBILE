@@ -51,6 +51,17 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     « Lire à voix haute » / « Arrêter la lecture » / « Corriger le texte » (selection else whole field, never a password
     field; `applyFieldCorrection` rewrites the field only if its text did not change, else clipboard). Card « Lecture et
     correction » (speed, try the voice, phone TTS settings). Texts are never logged
+  - Reading v2 (0.13.0): `ReadAloud` speaks ONE piece at a time and exposes `state` (pieces, index, word range from
+    `onRangeStart`, paused): pause resumes at the word, ⏮/⏭ by sentence, `append`/`truncate` for « Continu » toggled
+    during a reading; voice per language `Settings.readVoiceFr/En` (Android voice names, else default fr-CA/en-US).
+    `ReadingOverlay` (service): **reading bubble** (blue 🔊, own position `readBubbleX/Y`) shown while text is selected
+    anywhere (TYPE_VIEW_TEXT_SELECTION_CHANGED, `Settings.readBubble`; forgotten 1.2 s after the selection collapses or
+    the window changes; ■ while reading) and **reading indicator** (bottom panel, current sentence with the word
+    highlighted, ⏮ ⏯ ⏭ ■, « Continu », `Settings.readPanel`) for every reading, also from the selection menu
+    (`ReadActivity` then closes at once). `Settings.readContinue`: after the selection, the rest of the node's text +
+    the leaf texts after it in the window (`textAfter`, ≤ 30 000 chars). Tab « Lecture »: switches, speed, live line,
+    voice lists FR/EN (tap = choose + hear). Selection events depend on the app (native text and fields; web pages
+    vary)
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)
@@ -111,7 +122,8 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
   - `DiagnosticLog` — in-memory event log (never dictated text) shown/copied in the Diagnostic card (raw AudioRecord peak test + recognizer test)
   - `MainActivity` — Compose screen with a bottom bar (`Tab`, 0.12.1; each tab its own LazyColumn scroll state):
     Accueil (status, client reply), Dictée (engine/PC, language, bubble), Écriture (presets, per-app, signature,
-    reading/correction), Mots (vocabulary, dictionary, voice commands), Système (updates, diagnostic)
+    correction), Lecture (reading settings, voices), Mots (vocabulary, dictionary, voice commands), Système (updates,
+    diagnostic)
 
 ## Build
 - No Android SDK in cloud sessions (dl.google.com blocked): run core tests with `-PcoreOnly`; the APK is

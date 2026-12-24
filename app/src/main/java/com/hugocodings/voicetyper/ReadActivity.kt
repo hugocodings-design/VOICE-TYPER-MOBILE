@@ -28,6 +28,8 @@ class ReadActivity : ComponentActivity() {
             runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); finish() }
         }
         if (!started) { Toast.makeText(this, "Rien à lire dans ce texte.", Toast.LENGTH_SHORT).show(); finish(); return }
+        // the bubble service shows the reading indicator with its controls: no window needed
+        if (VoiceAccessibilityService.instance != null && s.readPanel) { finish(); return }
         setContent {
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF22C55E)) else lightColorScheme(primary = Color(0xFF16A34A))) {

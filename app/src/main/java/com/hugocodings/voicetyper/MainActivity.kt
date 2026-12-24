@@ -40,6 +40,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -127,7 +130,12 @@ private fun Screen() {
                     item { PresetsCard(s, onEdit = { editing = it }) }
                     item { AppRulesCard(s, onAdd = { pickingApp = true }) }
                     item { SignatureCard(s) }
-                    item { ReadCorrectCard(s) }
+                    item { CorrectionCard() }
+                }
+                Tab.READING -> {
+                    item { ReadingCard(s) }
+                    item { VoicesCard(s, Lang.FR) }
+                    item { VoicesCard(s, Lang.EN) }
                 }
                 Tab.WORDS -> {
                     item { VocabularyCard(s) }
@@ -151,6 +159,7 @@ private enum class Tab(val label: String, val title: String, val icon: androidx.
     HOME("Accueil", "Voice Typer", Icons.Filled.Home),
     DICTATION("Dictée", "Dictée", Icons.Filled.Mic),
     WRITING("Écriture", "Écriture", Icons.Filled.Edit),
+    READING("Lecture", "Lecture à voix haute", Icons.Filled.RecordVoiceOver),
     WORDS("Mots", "Mots et commandes", Icons.Filled.Spellcheck),
     SYSTEM("Système", "Mises à jour et diagnostic", Icons.Filled.Settings),
 }
@@ -617,32 +626,89 @@ private fun UpdatesCard() {
 // ---------------- reading aloud / correction (desktop 0.21) ----------------
 
 @Composable
-private fun ReadCorrectCard(s: Settings) {
+private fun ReadingCard(s: Settings) {
     val context = LocalContext.current
-    val speaking by ReadAloud.speaking.collectAsStateWithLifecycle()
+    val st by ReadAloud.state.collectAsStateWithLifecycle()
     var hint by remember { mutableStateOf<String?>(null) }
-    Section("Lecture et correction", "Comme sur Voice Typer PC. Sélectionnez du texte dans n'importe quelle application : " +
-        "le menu de sélection propose « Lire à voix haute » et « Corriger » (sous ⋮ si les choix sont nombreux). Dans un " +
-        "champ de texte, l'appui long sur la bulle les propose aussi, pour la sélection ou tout le champ.") {
-        Text("Vitesse de lecture : ${"%.1f".format(s.readRate)}×", style = MaterialTheme.typography.labelLarge)
+    Section("Lecture à voix haute", "Sélectionnez du texte dans n'importe quelle application : la bulle bleue 🔊 apparaît, " +
+        "touchez-la pour l'entendre. Le menu de sélection propose aussi « Lire à voix haute » (sous ⋮ si besoin), et " +
+        "l'appui long sur la bulle de dictée lit le champ de texte.") {
+        SwitchRow("Bulle de lecture quand je sélectionne du texte", s.readBubble) { v -> update { it.copy(readBubble = v) } }
+        SwitchRow("Lecture continue : la suite du texte après la sélection", s.readContinue) { v -> update { it.copy(readContinue = v) } }
+        SwitchRow("Indicateur de lecture (le mot lu, en temps réel)", s.readPanel) { v -> update { it.copy(readPanel = v) } }
+        Text("Vitesse : ${"%.1f".format(s.readRate)}×", style = MaterialTheme.typography.labelLarge)
         Slider(s.readRate, { v -> update { it.copy(readRate = (v * 10).roundToInt() / 10f) } }, valueRange = 0.5f..2f, steps = 14)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
-                if (speaking) ReadAloud.stop()
-                else ReadAloud.speak(context, "Bonjour, ceci est la voix de lecture de Voice Typer. Hello, this is the English voice.",
-                    s.language, s.readRate) { msg -> hint = msg }
-            }) { Text(if (speaking) "Arrêter" else "Essayer la voix") }
-            TextButton(onClick = {
-                runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { hint = "Paramètres → Gestion générale → Synthèse vocale" }
-            }) { Text("Voix du téléphone…") }
+                if (st.active) ReadAloud.stop()
+                else ReadAloud.speak(context, "Bonjour, ceci est la voix de lecture de Voice Typer. Chaque mot est surligné pendant la lecture.",
+                    Lang.FR, s.readRate) { msg -> hint = msg }
+            }) { Text(if (st.active) "Arrêter" else "Essayer") }
+            if (st.active) OutlinedButton(onClick = { ReadAloud.togglePause() }) { Text(if (st.paused) "Reprendre" else "Pause") }
         }
-        Text("Lecture : voix du téléphone (installez les voix française et anglaise dans Synthèse vocale pour la lecture hors " +
-            "ligne). Correction : l'IA d'écriture du PC (Home Connections, carte Moteur) corrige les fautes sans changer vos " +
-            "mots ; le correcteur orthographique du téléphone ajoute ses propositions, décochées. Sans le PC, seul ce correcteur.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (st.active) Text(buildAnnotatedString {
+            val t = st.piece
+            if (st.wordStart in 0 until st.wordEnd && st.wordEnd <= t.length) {
+                append(t.substring(0, st.wordStart))
+                withStyle(SpanStyle(background = Color(0xFFFACC15), color = Color.Black, fontWeight = FontWeight.Bold)) {
+                    append(t.substring(st.wordStart, st.wordEnd))
+                }
+                append(t.substring(st.wordEnd))
+            } else append(t)
+        }, style = MaterialTheme.typography.bodyMedium)
         hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
+}
+
+/** The phone's voices for one language; tapping one chooses it and lets you hear it. */
+@Composable
+private fun VoicesCard(s: Settings, lang: Lang) {
+    val context = LocalContext.current
+    var voices by remember { mutableStateOf<List<android.speech.tts.Voice>?>(null) }
+    var showAll by remember { mutableStateOf(false) }
+    LaunchedEffect(lang) { ReadAloud.voices(context, lang) { voices = it } }
+    val chosen = if (lang == Lang.EN) s.readVoiceEn else s.readVoiceFr
+    val sample = if (lang == Lang.EN) "Hello, this is the voice you chose for English." else "Bonjour, voici la voix choisie pour le français."
+    fun choose(name: String) {
+        update { if (lang == Lang.EN) it.copy(readVoiceEn = name) else it.copy(readVoiceFr = name) }
+        ReadAloud.speak(context, sample, lang, s.readRate)
+    }
+    Section(if (lang == Lang.EN) "Voix anglaise" else "Voix française",
+        "Touchez une voix pour la choisir et l'entendre. « Hors ligne » fonctionne sans Internet.") {
+        val list = voices
+        when {
+            list == null -> Text("Chargement des voix…", style = MaterialTheme.typography.bodySmall)
+            list.isEmpty() -> Text("Aucune voix installée pour cette langue : touchez « Voix du téléphone » pour en installer.",
+                style = MaterialTheme.typography.bodySmall)
+            else -> {
+                Row(Modifier.fillMaxWidth().clickable { choose("") }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = chosen.isBlank(), onClick = { choose("") })
+                    Text("Voix par défaut du téléphone")
+                }
+                val shown = if (showAll) list else list.take(6)
+                shown.forEachIndexed { i, v ->
+                    Row(Modifier.fillMaxWidth().clickable { choose(v.name) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == v.name, onClick = { choose(v.name) })
+                        Text(ReadAloud.describe(v, i + 1))
+                    }
+                }
+                if (list.size > 6) TextButton(onClick = { showAll = !showAll }) {
+                    Text(if (showAll) "Moins de voix" else "Toutes les voix (${list.size})")
+                }
+            }
+        }
+        TextButton(onClick = {
+            runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }) { Text("Voix du téléphone…") }
+    }
+}
+
+@Composable
+private fun CorrectionCard() {
+    Section("Correction", "Sélectionnez du texte dans n'importe quelle application → « Corriger » dans le menu de " +
+        "sélection, ou appui long sur la bulle de dictée → « Corriger le texte ». L'IA d'écriture du PC (Home Connections, " +
+        "onglet Dictée → Moteur) corrige les fautes sans changer vos mots ; le correcteur orthographique du téléphone ajoute " +
+        "ses propositions, décochées. Sans le PC, seul ce correcteur.") {}
 }
 
 @Composable

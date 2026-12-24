@@ -58,6 +58,17 @@ data class Settings(
     val pcKey: String = "",
     /** « Lire à voix haute »: speech rate of the phone's voice (1 = normal). */
     val readRate: Float = 1.0f,
+    /** Android voice names chosen in the Lecture tab ("" = the phone's default voice for the language). */
+    val readVoiceFr: String = "",
+    val readVoiceEn: String = "",
+    /** Reading bubble (🔊) while text is selected anywhere. */
+    val readBubble: Boolean = true,
+    /** « Lecture continue »: after the selection, go on with the rest of the text. */
+    val readContinue: Boolean = false,
+    /** Reading indicator: the sentence being read, current word highlighted. */
+    val readPanel: Boolean = true,
+    val readBubbleX: Int = -1,
+    val readBubbleY: Int = -1,
     /** Only use the on-device recognizer (nothing leaves the phone). */
     val offlineOnly: Boolean = true,
     val haptics: Boolean = true,
