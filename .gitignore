@@ -9,3 +9,6 @@ captures/
 .cxx/
 *.keystore
 *.jks
+
+# sherpa-onnx native libraries (tools/fetch_sherpa_android.sh)
+app/src/main/jniLibs/

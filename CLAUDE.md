@@ -78,6 +78,17 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     word highlight estimated by core `ReadAloudText.wordAt` (letters + pauses, like desktop `pacing`); pause = player
     pause; any failure → same reading continues with the phone voice from that piece (`fallbackToPhone`). State
     `source` (« Camille · PC » / « Téléphone ») shown in the indicator header
+  - Natural voices on the phone (0.14.0): `NaturalVoices` = sherpa-onnx 1.13.8 **Supertonic 3** (same model as desktop
+    Voice Typer's default voices and TalkTome's), one model for FR + EN, women sid 0–2 / men 5–7, `GenerationConfig.extra
+    = {"lang": fr|en}`, 4 threads, one sentence at a time (Mutex), released 5 min after the last reading. Model
+    `sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2` (~123 Mo, github.com/k2-fsa/sherpa-onnx releases
+    `tts-models`) downloaded from the Lecture tab into filesDir/tts, unpacked with commons-compress (path check),
+    `.complete` marker. Kotlin API `app/src/main/java/com/k2fsa/sherpa/onnx/Tts.kt` = the release's file unchanged
+    (package fixed by the JNI); native .so from `tools/fetch_sherpa_android.sh` (CI step; `app/src/main/jniLibs/` is
+    git-ignored; never copies libc++_shared.so, Whisper's NDK one is used); ProGuard keeps `com.k2fsa.sherpa.onnx.**`.
+    `Settings.readVoices` = "natural" (default) | "pc" | "system", `readNaturalFr/En` (sid). Chain: PC → natural voice
+    (if installed) → Android voice, from the same sentence (`fallbackToPhone`, reason in `lastPcError` and the
+    indicator). « Tester la voix du PC » (Lecture tab) calls `PcEngine.tts` once and shows the exact error
   - `Insertion.kt` — merge into the field at the cursor (spacing, mid-sentence lowercase, selection)
   - `Settings.kt` — kotlinx.serialization JSON, `sanitized()` keeps presets/default/app rules consistent
 - `app/` — Android (minSdk 26, target 35, Compose)

@@ -113,7 +113,15 @@ object ReadAloud {
         tts?.stop()
         releasePc()
         set(State())
+        main.removeCallbacks(freeNatural)
+        main.postDelayed(freeNatural, 5 * 60_000L)      // the natural voice leaves the memory after 5 min unused
     }
+
+    private val freeNatural = Runnable { if (!_state.value.active) NaturalVoices.release() }
+
+    /** Why the PC's voice was not used the last time (shown by « Tester la voix du PC »). */
+    @Volatile var lastPcError: String? = null
+        private set
 
     // ---- the home PC's AI voices (Qwen3-TTS through Home Connections) ----
 
@@ -131,7 +139,9 @@ object ReadAloud {
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
     private var appContext: Context? = null
-    private var pc = false                 // this reading uses the PC's voice
+    private var pc = false                 // this reading plays audio files (the PC's voice or the natural voice)
+    private var local = false              // …made on the phone by the natural voices (Supertonic), not the PC
+    private var naturalSid = 0
     private var pcVoice = ""
     private var pcLang = Lang.FR
     private var pcRate = 1f
@@ -152,10 +162,13 @@ object ReadAloud {
         val text = _state.value.pieces.getOrNull(index).orEmpty()
         val my = session
         val s = SettingsRepository.state.value
-        val dir = appContext?.cacheDir ?: java.io.File("/tmp")
+        val ctx = appContext
+        val dir = ctx?.cacheDir ?: java.io.File("/tmp")
+        val file = java.io.File(dir, "read-$my-$index.wav")
+        val fromPhone = local
         scope.async(kotlinx.coroutines.Dispatchers.IO) {
-            val bytes = PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate)
-            java.io.File(dir, "read-$my-$index.wav").apply { writeBytes(bytes) }
+            if (fromPhone && ctx != null) NaturalVoices.synthesize(ctx, text, naturalSid, pcLang, pcRate, file)
+            else file.apply { writeBytes(PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate)) }
         }
     }
 
@@ -214,11 +227,24 @@ object ReadAloud {
         main.postDelayed({ if (_state.value.active && !_state.value.paused && _state.value.index == i) playPc(i + 1) }, pause)
     }
 
-    /** The PC does not answer: the same reading goes on with the phone's voice, from the same sentence. */
+    /**
+     * The PC does not answer: the same reading goes on from the same sentence with the natural voice of the phone
+     * (if installed), else Android's voice. The reason is kept for the indicator and the « Tester » button.
+     */
     private fun fallbackToPhone(index: Int, why: String?) {
-        DiagnosticLog.add("Lecture : voix du PC indisponible (${why ?: "?"}) : voix du téléphone")
+        lastPcError = why
         val ctx = appContext ?: return finish()
+        if (!local && NaturalVoices.installed(ctx)) {
+            DiagnosticLog.add("Lecture : voix du PC indisponible (${why ?: "?"}) : voix naturelle du téléphone")
+            local = true
+            audio.clear()
+            set(_state.value.copy(source = "Voix naturelle (PC : ${why ?: "injoignable"})"))
+            playPc(index)
+            return
+        }
+        DiagnosticLog.add("Lecture : voix ${if (local) "naturelle" else "du PC"} indisponible (${why ?: "?"}) : voix Android")
         pc = false
+        local = false
         releasePc()
         set(_state.value.copy(source = "Téléphone (PC : ${why ?: "injoignable"})"))
         val st = SettingsRepository.state.value
@@ -260,20 +286,27 @@ object ReadAloud {
         val lang = Pipeline.guessLang(text, fallback ?: Lang.FR)
         val s = SettingsRepository.state.value
         appContext = context.applicationContext
-        if (s.readWithPc && com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)) {
+        main.removeCallbacks(freeNatural)
+        val usePc = s.readVoices == "pc" && com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)
+        val useNatural = !usePc && s.readVoices != "system" && NaturalVoices.installed(context)
+        if (usePc || useNatural) {
             tts?.stop()
             releasePc()
             pc = true
+            local = useNatural
             pcLang = lang
             pcRate = rate
             pcVoice = (if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr)
                 .takeIf { id -> PC_VOICES.any { it.id == id && it.lang == lang } } ?: PC_VOICES.first { it.lang == lang }.id
+            naturalSid = (if (lang == Lang.EN) s.readNaturalEn else s.readNaturalFr)
+                .takeIf { sid -> NaturalVoices.VOICES.any { it.sid == sid } } ?: 0
             session = System.nanoTime()
             paragraphEnds = split.map { it.second }
-            val name = PC_VOICES.first { it.id == pcVoice }.name
-            set(State(active = true, pieces = split.map { it.first }, source = "$name · PC"))
+            val source = if (usePc) "${PC_VOICES.first { it.id == pcVoice }.name} · PC"
+                else "${NaturalVoices.VOICES.first { it.sid == naturalSid }.label} · voix naturelle"
+            set(State(active = true, pieces = split.map { it.first }, source = source))
             playPc(0)
-            DiagnosticLog.add("Lecture : ${split.size} morceaux, ${lang.tag}, voix IA du PC")
+            DiagnosticLog.add("Lecture : ${split.size} morceaux, ${lang.tag}, ${if (usePc) "voix IA du PC" else "voix naturelle"}")
             return true
         }
         pc = false

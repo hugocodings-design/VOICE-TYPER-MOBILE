@@ -33,6 +33,8 @@ jobs:
           else
             echo "::warning::Secret VT_KEYSTORE_B64 missing: APK signed with a random debug key, no release published."
           fi
+      - name: sherpa-onnx native libraries (natural voices)
+        run: tools/fetch_sherpa_android.sh
       - name: Tests (logique de texte)
         run: ./gradlew :core:test --console=plain
       - name: APK

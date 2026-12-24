@@ -134,9 +134,11 @@ private fun Screen() {
                 }
                 Tab.READING -> {
                     item { ReadingCard(s) }
-                    item { PcVoicesCard(s) }
-                    item { VoicesCard(s, Lang.FR) }
-                    item { VoicesCard(s, Lang.EN) }
+                    item { VoiceEngineCard(s) }
+                    if (s.readVoices == "system") {
+                        item { VoicesCard(s, Lang.FR) }
+                        item { VoicesCard(s, Lang.EN) }
+                    }
                 }
                 Tab.WORDS -> {
                     item { VocabularyCard(s) }
@@ -664,31 +666,105 @@ private fun ReadingCard(s: Settings) {
     }
 }
 
-/** « Voix IA du PC »: Qwen3-TTS on the home PC's graphics card (Home Connections), 3 women + 3 men per language. */
+/**
+ * « Voix de lecture »: natural voices on the phone (Supertonic 3, downloaded once), the home PC's AI voices (Qwen3-TTS
+ * through Home Connections), or Android's own voices. 3 women + 3 men per language for the first two.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PcVoicesCard(s: Settings) {
+private fun VoiceEngineCard(s: Settings) {
     val context = LocalContext.current
-    val ready = com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)
-    Section("Voix IA du PC", "Les voix de TalkTome (Qwen3-TTS), calculées par la carte graphique du PC de la maison via " +
-        "Home Connections — bien plus naturelles. PC éteint ou injoignable : la voix du téléphone prend le relais. " +
-        "La première phrase peut prendre quelques secondes, le temps que la voix se charge.") {
-        SwitchRow("Lire avec les voix IA du PC", s.readWithPc) { v -> update { it.copy(readWithPc = v) } }
-        if (!ready) Text("Entrez d'abord l'adresse et la clé du PC : onglet Dictée → Moteur → PC (boosté).",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        if (s.readWithPc) for (lang in listOf(Lang.FR, Lang.EN)) {
-            val chosen = if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr
-            Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ReadAloud.PC_VOICES.filter { it.lang == lang }.forEach { v ->
-                    FilterChip(selected = chosen == v.id, onClick = {
-                        update { if (lang == Lang.EN) it.copy(readPcVoiceEn = v.id) else it.copy(readPcVoiceFr = v.id) }
-                        val sample = if (lang == Lang.EN) "Hello, I'm ${v.name}, your reading voice." else "Bonjour, je suis ${v.name}, votre voix de lecture."
-                        main.postDelayed({ ReadAloud.speak(context, sample, lang, s.readRate) }, 150)
-                    }, label = { Text((if (v.female) "♀ " else "♂ ") + v.name) })
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf(NaturalVoices.installed(context)) }
+    var progress by remember { mutableIntStateOf(-1) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val pcReady = com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)
+
+    fun hear(lang: Lang) {
+        val sample = if (lang == Lang.EN) "Hello, this is your reading voice. Every word is highlighted as it is read."
+            else "Bonjour, voici votre voix de lecture. Chaque mot est surligné pendant la lecture."
+        main.postDelayed({ ReadAloud.speak(context, sample, lang, s.readRate) { msg -> status = msg } }, 150)
+    }
+
+    Section("Voix de lecture", "Les voix naturelles du téléphone sont les mêmes que celles de Voice Typer PC (Supertonic) : " +
+        "bien meilleures que les voix d'Android, et elles fonctionnent sans Internet.") {
+        listOf(
+            "natural" to "Voix naturelles du téléphone (recommandé)",
+            "pc" to "Voix IA du PC (Home Connections, carte graphique)",
+            "system" to "Voix d'Android",
+        ).forEach { (id, label) ->
+            Row(Modifier.fillMaxWidth().clickable { update { it.copy(readVoices = id) } }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = s.readVoices == id, onClick = { update { it.copy(readVoices = id) } })
+                Text(label)
+            }
+        }
+        HorizontalDivider()
+        when (s.readVoices) {
+            "natural", "pc" -> {
+                if (!installed) {
+                    Text(if (s.readVoices == "natural") "Les voix naturelles ne sont pas encore installées (${NaturalVoices.SIZE_MB} Mo, une seule fois)."
+                        else "Conseil : installez aussi les voix naturelles, elles prennent le relais quand le PC ne répond pas.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Button(enabled = progress < 0, onClick = {
+                        progress = 0; status = null
+                        scope.launch {
+                            status = try {
+                                NaturalVoices.install(context) { progress = it }
+                                installed = true; "✓ Voix naturelles installées"
+                            } catch (e: Exception) {
+                                "✗ Installation impossible : ${e.message}"
+                            }
+                            progress = -1
+                        }
+                    }) { Text(if (progress >= 0) "Installation… $progress %" else "Installer les voix naturelles") }
+                    if (progress >= 0) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 }
             }
         }
+        if (s.readVoices == "natural" && installed) for (lang in listOf(Lang.FR, Lang.EN)) {
+            val chosen = if (lang == Lang.EN) s.readNaturalEn else s.readNaturalFr
+            Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NaturalVoices.VOICES.forEach { v ->
+                    FilterChip(selected = chosen == v.sid, onClick = {
+                        update { if (lang == Lang.EN) it.copy(readNaturalEn = v.sid) else it.copy(readNaturalFr = v.sid) }
+                        hear(lang)
+                    }, label = { Text((if (v.female) "♀ " else "♂ ") + v.label) })
+                }
+            }
+        }
+        if (s.readVoices == "pc") {
+            if (!pcReady) Text("Entrez d'abord l'adresse et la clé du PC : onglet Dictée → Moteur → PC (boosté).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            for (lang in listOf(Lang.FR, Lang.EN)) {
+                val chosen = if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr
+                Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ReadAloud.PC_VOICES.filter { it.lang == lang }.forEach { v ->
+                        FilterChip(selected = chosen == v.id, onClick = {
+                            update { if (lang == Lang.EN) it.copy(readPcVoiceEn = v.id) else it.copy(readPcVoiceFr = v.id) }
+                            hear(lang)
+                        }, label = { Text((if (v.female) "♀ " else "♂ ") + v.name) })
+                    }
+                }
+            }
+            OutlinedButton(enabled = pcReady, onClick = {
+                status = "Test de la voix du PC…"
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    status = try {
+                        PcEngine.tts(s.pcAddress, s.pcKey, "Bonjour.", s.readPcVoiceFr, "fr", 1f)
+                        "✓ Le PC répond : voix reçue en ${(System.currentTimeMillis() - t0) / 100 / 10.0} s"
+                    } catch (e: Exception) {
+                        "✗ Le PC ne lit pas : ${e.message}. La lecture utilise alors la voix du téléphone."
+                    }
+                }
+            }) { Text("Tester la voix du PC") }
+            Text("Les voix du PC viennent de TalkTome Boost (Qwen3-TTS) sur le PC de la maison : il doit être allumé, et " +
+                "Qwen3-TTS installé (pc_server\\install_qwen_tts.ps1 de TalkTome). La première phrase prend quelques secondes.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

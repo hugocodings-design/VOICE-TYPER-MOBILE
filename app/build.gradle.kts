@@ -18,8 +18,8 @@ android {
         applicationId = "com.hugocodings.voicetyper.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.13.2"
+        versionCode = 33
+        versionName = "0.14.0"
         if (vtBeta) {
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test.$vtBuild"
@@ -86,4 +86,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    // natural voices: the Supertonic 3 model is a .tar.bz2 (sherpa-onnx releases), unpacked on the phone
+    implementation("org.apache.commons:commons-compress:1.27.1")
 }

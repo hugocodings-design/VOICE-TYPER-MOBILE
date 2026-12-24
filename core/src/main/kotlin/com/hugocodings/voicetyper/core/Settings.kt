@@ -61,8 +61,14 @@ data class Settings(
     /** Android voice names chosen in the Lecture tab ("" = the phone's default voice for the language). */
     val readVoiceFr: String = "",
     val readVoiceEn: String = "",
-    /** « Voix IA du PC »: read with the home PC's Qwen3-TTS voices (Home Connections /v1/tts), phone voice as backup. */
-    val readWithPc: Boolean = false,
+    /**
+     * Which voices read: "natural" = Supertonic 3 on the phone (once downloaded), "pc" = the home PC's Qwen3-TTS
+     * (Home Connections /v1/tts; natural, then system voice as backup), "system" = Android's own voices.
+     */
+    val readVoices: String = "natural",
+    /** Supertonic voice (sid 0–2 women, 5–7 men) per language. */
+    val readNaturalFr: Int = 0,
+    val readNaturalEn: Int = 5,
     val readPcVoiceFr: String = "qwen3-fr-f1",
     val readPcVoiceEn: String = "qwen3-en-f1",
     /** Reading bubble (🔊) while text is selected anywhere. */
