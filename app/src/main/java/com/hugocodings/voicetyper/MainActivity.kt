@@ -679,6 +679,10 @@ private fun VoiceEngineCard(s: Settings) {
     var progress by remember { mutableIntStateOf(-1) }
     var status by remember { mutableStateOf<String?>(null) }
     val pcReady = com.hugocodings.voicetyper.core.HomePc.usesHome(s.pcAddress, s.pcKey)
+    // what REALLY spoke the last sample (a failing PC or natural voice falls back silently otherwise)
+    val reading by ReadAloud.state.collectAsStateWithLifecycle()
+    var heard by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(reading.source) { if (reading.active && reading.source.isNotBlank()) heard = reading.source }
 
     fun hear(lang: Lang) {
         val sample = if (lang == Lang.EN) "Hello, this is your reading voice. Every word is highlighted as it is read."
@@ -784,6 +788,13 @@ private fun VoiceEngineCard(s: Settings) {
             Text("Les voix du PC viennent de TalkTome Boost (Qwen3-TTS) sur le PC de la maison : il doit être allumé, et " +
                 "Qwen3-TTS installé (pc_server\\install_qwen_tts.ps1 de TalkTome). La première phrase prend quelques secondes.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        heard?.let {
+            val fellBack = it.contains("Android") || it.contains("PC :")
+            Text("Voix entendue : $it", style = MaterialTheme.typography.bodyMedium,
+                color = if (fellBack) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            if (fellBack) Text("La voix choisie n'a pas fonctionné : c'est une voix de secours qui a parlé, toujours la même. " +
+                "La raison est entre parenthèses.", style = MaterialTheme.typography.bodySmall)
         }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
