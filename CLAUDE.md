@@ -109,7 +109,9 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
   - `MicService` — foreground service type microphone while dictating (best effort); the recognizer starts 400 ms later
   - `SettingsRepository` — StateFlow shared by service and activity (same process), SharedPreferences JSON
   - `DiagnosticLog` — in-memory event log (never dictated text) shown/copied in the Diagnostic card (raw AudioRecord peak test + recognizer test)
-  - `MainActivity` — single Compose screen: setup steps, client reply, diagnostic, language, presets, per-app, dictionary, signature, bubble, commands
+  - `MainActivity` — Compose screen with a bottom bar (`Tab`, 0.12.1; each tab its own LazyColumn scroll state):
+    Accueil (status, client reply), Dictée (engine/PC, language, bubble), Écriture (presets, per-app, signature,
+    reading/correction), Mots (vocabulary, dictionary, voice commands), Système (updates, diagnostic)
 
 ## Build
 - No Android SDK in cloud sessions (dl.google.com blocked): run core tests with `-PcoreOnly`; the APK is

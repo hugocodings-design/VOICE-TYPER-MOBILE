@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,31 +93,66 @@ private fun Screen() {
     var editing by remember { mutableStateOf<Preset?>(null) }
     var pickingApp by remember { mutableStateOf(false) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Voice Typer", fontWeight = FontWeight.Bold) }) }) { pad ->
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val lists = Tab.entries.map { rememberLazyListState() }   // each tab keeps its own scroll position
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(Tab.entries[tab].title, fontWeight = FontWeight.Bold) }) },
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEachIndexed { i, t ->
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                        icon = { Icon(t.icon, null) }, label = { Text(t.label, maxLines = 1) })
+                }
+            }
+        },
+    ) { pad ->
         LazyColumn(
             Modifier.fillMaxSize().padding(pad),
+            state = lists[tab],
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { StatusCard() }
-            item { UpdatesCard() }
-            item { ClientReplyCard(s) }
-            item { DiagnosticCard(s) }
-            item { EngineCard(s) }
-            item { LanguageCard(s) }
-            item { PresetsCard(s, onEdit = { editing = it }) }
-            item { AppRulesCard(s, onAdd = { pickingApp = true }) }
-            item { VocabularyCard(s) }
-            item { DictionaryCard(s) }
-            item { ReadCorrectCard(s) }
-            item { SignatureCard(s) }
-            item { BubbleCard(s) }
-            item { CommandsCard() }
-            item { Spacer(Modifier.height(24.dp)) }
+            when (Tab.entries[tab]) {
+                Tab.HOME -> {
+                    item { StatusCard() }
+                    item { ClientReplyCard(s) }
+                }
+                Tab.DICTATION -> {
+                    item { EngineCard(s) }
+                    item { LanguageCard(s) }
+                    item { BubbleCard(s) }
+                }
+                Tab.WRITING -> {
+                    item { PresetsCard(s, onEdit = { editing = it }) }
+                    item { AppRulesCard(s, onAdd = { pickingApp = true }) }
+                    item { SignatureCard(s) }
+                    item { ReadCorrectCard(s) }
+                }
+                Tab.WORDS -> {
+                    item { VocabularyCard(s) }
+                    item { DictionaryCard(s) }
+                    item { CommandsCard() }
+                }
+                Tab.SYSTEM -> {
+                    item { UpdatesCard() }
+                    item { DiagnosticCard(s) }
+                }
+            }
+            item { Spacer(Modifier.height(8.dp)) }
         }
     }
     editing?.let { p -> PresetDialog(p, isNew = s.preset(p.id) == null, onDismiss = { editing = null }) }
     if (pickingApp) AppPickerDialog(s, onDismiss = { pickingApp = false })
+}
+
+/** The app's sections (bottom bar), instead of one long scrolling list. */
+private enum class Tab(val label: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    HOME("Accueil", "Voice Typer", Icons.Filled.Home),
+    DICTATION("Dictée", "Dictée", Icons.Filled.Mic),
+    WRITING("Écriture", "Écriture", Icons.Filled.Edit),
+    WORDS("Mots", "Mots et commandes", Icons.Filled.Spellcheck),
+    SYSTEM("Système", "Mises à jour et diagnostic", Icons.Filled.Settings),
 }
 
 @Composable
