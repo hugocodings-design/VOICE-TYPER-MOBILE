@@ -687,7 +687,7 @@ private fun VoiceEngineCard(s: Settings) {
     fun hear(lang: Lang) {
         val sample = if (lang == Lang.EN) "Hello, this is your reading voice. Every word is highlighted as it is read."
             else "Bonjour, voici votre voix de lecture. Chaque mot est surligné pendant la lecture."
-        main.postDelayed({ ReadAloud.speak(context, sample, lang, s.readRate) { msg -> status = msg } }, 150)
+        main.postDelayed({ ReadAloud.speak(context, sample, lang, s.readRate, keep = true) { msg -> status = msg } }, 150)
     }
 
     Section("Voix de lecture", "Les voix naturelles du téléphone sont les mêmes que celles de Voice Typer PC (Supertonic) : " +

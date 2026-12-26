@@ -42,6 +42,8 @@ object ReadAloud {
     private var ready = false
     private val waiting = mutableListOf<() -> Unit>()
     private var session = 0L
+    private var reading = 0L               // number sent to the PC, always growing
+    private var sample = false             // trying a voice: the PC's audio is kept (never for the user's texts)
     private var paragraphEnds: List<Boolean> = emptyList()
     private var offset = 0                 // where the current utterance starts in its piece (resume mid-piece)
 
@@ -166,11 +168,33 @@ object ReadAloud {
         val dir = ctx?.cacheDir ?: java.io.File("/tmp")
         val file = java.io.File(dir, "read-$my-$index.wav")
         val fromPhone = local
+        val number = reading
+        val kept = if (sample && !fromPhone) sampleFile(dir, text) else null
         scope.async(kotlinx.coroutines.Dispatchers.IO) {
             if (fromPhone && ctx != null) NaturalVoices.synthesize(ctx, text, naturalSid, pcLang, pcRate, file)
-            else file.apply { writeBytes(PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate)) }
+            else if (kept != null && kept.length() > 100) kept
+            else {
+                val wav = PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate, number)
+                file.writeBytes(wav)
+                if (kept != null) runCatching {
+                    kept.parentFile?.mkdirs()
+                    val part = java.io.File(kept.path + ".part")
+                    part.writeBytes(wav)
+                    part.renameTo(kept)
+                }
+                file
+            }
         }
     }
+
+    /** Where the audio of a voice sample is kept: hearing a voice again does not make the PC compute it again. */
+    private fun sampleFile(dir: java.io.File, text: String): java.io.File {
+        val f = java.io.File(dir, "voice-samples/$pcVoice-${(pcRate * 100).toInt()}-${Integer.toHexString(text.hashCode())}.wav")
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() > SAMPLE_DAYS * 86_400_000L) f.delete()
+        return f
+    }
+
+    private const val SAMPLE_DAYS = 30   // the voices can be prepared again on the PC
 
     private fun playPc(index: Int) {
         player?.let { runCatching { it.stop() }; it.release() }
@@ -280,8 +304,12 @@ object ReadAloud {
         return null
     }
 
-    /** Starts reading [text] (replaces any reading). False if there is nothing to say. */
-    fun speak(context: Context, text: String, fallback: Lang?, rate: Float, onUnavailable: (String) -> Unit = {}): Boolean {
+    /**
+     * Starts reading [text] (replaces any reading). False if there is nothing to say. [keep] = the app's own sample
+     * sentence, whose PC audio is kept; never for a text of the user.
+     */
+    fun speak(context: Context, text: String, fallback: Lang?, rate: Float, keep: Boolean = false,
+              onUnavailable: (String) -> Unit = {}): Boolean {
         val split = ReadAloudText.split(text)
         if (split.isEmpty()) return false
         val lang = Pipeline.guessLang(text, fallback ?: Lang.FR)
@@ -302,6 +330,8 @@ object ReadAloud {
             naturalSid = (if (lang == Lang.EN) s.readNaturalEn else s.readNaturalFr)
                 .takeIf { sid -> NaturalVoices.VOICES.any { it.sid == sid } } ?: 0
             session = System.nanoTime()
+            reading = maxOf(reading + 1, System.currentTimeMillis())
+            sample = keep
             paragraphEnds = split.map { it.second }
             val source = if (usePc) "${PC_VOICES.first { it.id == pcVoice }.name} · PC"
                 else "${NaturalVoices.VOICES.first { it.sid == naturalSid }.label} · voix naturelle"

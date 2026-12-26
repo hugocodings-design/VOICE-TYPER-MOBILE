@@ -80,6 +80,9 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     word highlight estimated by core `ReadAloudText.wordAt` (letters + pauses, like desktop `pacing`); pause = player
     pause; any failure → same reading continues with the phone voice from that piece (`fallbackToPhone`). State
     `source` (« Camille · PC » / « Téléphone ») shown in the indicator header
+    0.14.4: each reading sends `client` (random per app start) + `reading` (growing number); the PC drops what is left
+    of the same client's older readings (409, even mid-sentence: TalkTome `qwen_tts_worker.py`). Voice samples only
+    (`speak(keep = true)`): PC audio kept in cache `voice-samples/`, 30 days; the user's texts are never kept
   - Natural voices on the phone (0.14.0): `NaturalVoices` = sherpa-onnx 1.13.8 **Supertonic 3** (same model as desktop
     Voice Typer's default voices and TalkTome's), one model for FR + EN, women sid 0–2 / men 5–7, `GenerationConfig.extra
     = {"lang": fr|en}`, 4 threads, one sentence at a time (Mutex), released 5 min after the last reading. Model
