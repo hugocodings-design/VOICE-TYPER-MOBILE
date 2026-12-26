@@ -667,7 +667,7 @@ private fun ReadingCard(s: Settings) {
 }
 
 /**
- * « Voix de lecture »: natural voices on the phone (Supertonic 3, downloaded once), the home PC's AI voices (Qwen3-TTS
+ * « Voix de lecture »: natural voices on the phone (Supertonic 3, downloaded once), the home PC's AI voices (Kokoro, Qwen3-TTS
  * through Home Connections), or Android's own voices. 3 women + 3 men per language for the first two.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -762,14 +762,18 @@ private fun VoiceEngineCard(s: Settings) {
             if (!pcReady) Text("Entrez d'abord l'adresse et la clé du PC : onglet Dictée → Moteur → PC (boosté).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             for (lang in listOf(Lang.FR, Lang.EN)) {
-                val chosen = if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr
+                val chosen = ReadAloud.pcVoice(if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr, lang).id
                 Text(if (lang == Lang.EN) "Anglais" else "Français", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ReadAloud.PC_VOICES.filter { it.lang == lang }.forEach { v ->
-                        FilterChip(selected = chosen == v.id, onClick = {
-                            update { if (lang == Lang.EN) it.copy(readPcVoiceEn = v.id) else it.copy(readPcVoiceFr = v.id) }
-                            hear(lang)
-                        }, label = { Text((if (v.female) "♀ " else "♂ ") + v.name) })
+                for (fast in listOf(true, false)) {
+                    Text(if (fast) "Rapides (Kokoro)" else "Lentes (Qwen3) : plusieurs secondes par phrase",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ReadAloud.PC_VOICES.filter { it.lang == lang && it.fast == fast }.forEach { v ->
+                            FilterChip(selected = chosen == v.id, onClick = {
+                                update { if (lang == Lang.EN) it.copy(readPcVoiceEn = v.id) else it.copy(readPcVoiceFr = v.id) }
+                                hear(lang)
+                            }, label = { Text((if (v.female) "♀ " else "♂ ") + v.name) })
+                        }
                     }
                 }
             }
@@ -778,15 +782,16 @@ private fun VoiceEngineCard(s: Settings) {
                 scope.launch {
                     val t0 = System.currentTimeMillis()
                     status = try {
-                        PcEngine.tts(s.pcAddress, s.pcKey, "Bonjour.", s.readPcVoiceFr, "fr", 1f)
+                        PcEngine.tts(s.pcAddress, s.pcKey, "Bonjour.", ReadAloud.pcVoice(s.readPcVoiceFr, Lang.FR), 1f)
                         "✓ Le PC répond : voix reçue en ${(System.currentTimeMillis() - t0) / 100 / 10.0} s"
                     } catch (e: Exception) {
                         "✗ Le PC ne lit pas : ${e.message}. La lecture utilise alors la voix du téléphone."
                     }
                 }
             }) { Text("Tester la voix du PC") }
-            Text("Les voix du PC viennent de TalkTome Boost (Qwen3-TTS) sur le PC de la maison : il doit être allumé, et " +
-                "Qwen3-TTS installé (pc_server\\install_qwen_tts.ps1 de TalkTome). La première phrase prend quelques secondes.",
+            Text("Les voix du PC viennent de TalkTome Boost sur le PC de la maison : il doit être allumé. La première phrase " +
+                "après une pause prend quelques secondes de plus. Les voix Qwen3 demandent aussi l'installation de Qwen3-TTS " +
+                "(pc_server\\install_qwen_tts.ps1 de TalkTome).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         heard?.let {

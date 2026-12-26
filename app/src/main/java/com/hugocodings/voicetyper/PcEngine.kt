@@ -8,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hugocodings.voicetyper.core.HomePc
+import com.hugocodings.voicetyper.core.Lang
 import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
@@ -259,15 +260,20 @@ object PcEngine {
 
     /**
      * One sentence read by the home PC's AI voice: Home Connections `POST /v1/tts` → TalkTome Boost → Qwen3-TTS on the
-     * graphics card ({"kind":"qwen3","voice":"qwen3-fr-f1","text",…}) → 16-bit WAV bytes. The text is not logged.
+     * graphics card ({"kind":"qwen3","voice":"qwen3-fr-f1","text",…}), or Kokoro ({"kind":"kokoro","folder","sid",…}, much
+     * faster) → 16-bit WAV bytes. The text is not logged.
      * [reading] = number of the reading (growing): the PC drops what is left of this app's older readings (409), so a
      * new voice does not wait behind the ones no longer wanted. 0 = not part of a reading, cancels nothing.
      */
-    suspend fun tts(address: String, key: String, text: String, voice: String, lang: String, speed: Float,
+    suspend fun tts(address: String, key: String, text: String, voice: ReadAloud.PcVoice, speed: Float,
                     reading: Long = 0): ByteArray =
         withContext(Dispatchers.IO) {
-            val body = JSONObject().put("kind", "qwen3").put("voice", voice).put("text", text).put("speed", speed.toDouble())
-                .put("mood", "neutral").put("lang", lang)
+            val body = JSONObject().put("text", text).put("speed", speed.toDouble()).apply {
+                // Kokoro: same fields as TalkTome (its language is empty in English: the lexicon gives the pronunciation)
+                if (voice.fast) put("kind", "kokoro").put("folder", "kokoro-multi-lang-v1_0").put("modelFile", "model.onnx")
+                    .put("sid", voice.sid).put("gb", voice.british).put("lang", if (voice.lang == Lang.FR) "fr" else "")
+                else put("kind", "qwen3").put("voice", voice.id).put("mood", "neutral").put("lang", voice.lang.tag)
+            }
                 .apply { if (reading > 0) put("client", ttsClient).put("reading", reading) }.toString().toByteArray()
             val conn = open(address, "/v1/tts", connectMs = 5000, readMs = 120_000, key = key)
             try {
@@ -283,7 +289,8 @@ object PcEngine {
                 val status = try { conn.responseCode } catch (e: IOException) { throw IOException(describeConnect(e)) }
                 if (status !in 200..299) throw IOException(when (status) {
                     409 -> "lecture remplacée par une plus récente"
-                    422 -> "voix IA indisponible sur le PC (Qwen3-TTS de TalkTome Boost)"
+                    404 -> if (voice.fast) "voix Kokoro absente du PC (TalkTome Boost)" else HomePc.describeStatus(status)
+                    422 -> if (voice.fast) "phrase impossible à lire" else "voix IA indisponible sur le PC (Qwen3-TTS de TalkTome Boost)"
                     502, 503 -> "voix du PC non démarrées (TalkTome Boost)"
                     else -> HomePc.describeStatus(status)
                 })

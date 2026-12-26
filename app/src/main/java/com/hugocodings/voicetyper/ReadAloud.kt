@@ -125,12 +125,23 @@ object ReadAloud {
     @Volatile var lastPcError: String? = null
         private set
 
-    // ---- the home PC's AI voices (Qwen3-TTS through Home Connections) ----
+    // ---- the home PC's AI voices (Kokoro and Qwen3-TTS through Home Connections) ----
 
-    /** The PC's voices: the same 3 women + 3 men per language as TalkTome (pc_server/qwen_voices.json). */
-    data class PcVoice(val id: String, val name: String, val female: Boolean, val lang: Lang)
+    /**
+     * The PC's voices, the same as TalkTome's: Kokoro ([sid] ≥ 0, well under a second a sentence; French has only one
+     * voice) then Qwen3-TTS (pc_server/qwen_voices.json, 3 women + 3 men per language, several seconds a sentence).
+     */
+    data class PcVoice(val id: String, val name: String, val female: Boolean, val lang: Lang, val sid: Int = -1,
+                       val british: Boolean = false) {
+        val fast: Boolean get() = sid >= 0
+    }
 
     val PC_VOICES = listOf(
+        PcVoice("kokoro-siwis", "Siwis", true, Lang.FR, 30),
+        PcVoice("kokoro-heart", "Heart", true, Lang.EN, 3), PcVoice("kokoro-bella", "Bella", true, Lang.EN, 2),
+        PcVoice("kokoro-emma", "Emma", true, Lang.EN, 21, british = true),
+        PcVoice("kokoro-michael", "Michael", false, Lang.EN, 16), PcVoice("kokoro-fenrir", "Fenrir", false, Lang.EN, 14),
+        PcVoice("kokoro-george", "George", false, Lang.EN, 26, british = true),
         PcVoice("qwen3-fr-f1", "Camille", true, Lang.FR), PcVoice("qwen3-fr-f2", "Élise", true, Lang.FR),
         PcVoice("qwen3-fr-f3", "Margaux", true, Lang.FR), PcVoice("qwen3-fr-m1", "Julien", false, Lang.FR),
         PcVoice("qwen3-fr-m2", "Antoine", false, Lang.FR), PcVoice("qwen3-fr-m3", "Mathis", false, Lang.FR),
@@ -138,6 +149,10 @@ object ReadAloud {
         PcVoice("qwen3-en-f3", "Hannah", true, Lang.EN), PcVoice("qwen3-en-m1", "Daniel", false, Lang.EN),
         PcVoice("qwen3-en-m2", "James", false, Lang.EN), PcVoice("qwen3-en-m3", "Ethan", false, Lang.EN),
     )
+
+    /** The voice [id] if it speaks [lang], else the first (fast) one of this language. */
+    fun pcVoice(id: String, lang: Lang): PcVoice =
+        PC_VOICES.firstOrNull { it.id == id && it.lang == lang } ?: PC_VOICES.first { it.lang == lang }
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
     private var appContext: Context? = null
@@ -169,12 +184,13 @@ object ReadAloud {
         val file = java.io.File(dir, "read-$my-$index.wav")
         val fromPhone = local
         val number = reading
+        val voice = pcVoice(pcVoice, pcLang)
         val kept = if (sample && !fromPhone) sampleFile(dir, text) else null
         scope.async(kotlinx.coroutines.Dispatchers.IO) {
             if (fromPhone && ctx != null) NaturalVoices.synthesize(ctx, text, naturalSid, pcLang, pcRate, file)
             else if (kept != null && kept.length() > 100) kept
             else {
-                val wav = PcEngine.tts(s.pcAddress, s.pcKey, text, pcVoice, pcLang.tag, pcRate, number)
+                val wav = PcEngine.tts(s.pcAddress, s.pcKey, text, voice, pcRate, number)
                 file.writeBytes(wav)
                 if (kept != null) runCatching {
                     kept.parentFile?.mkdirs()
@@ -325,8 +341,7 @@ object ReadAloud {
             local = useNatural
             pcLang = lang
             pcRate = rate
-            pcVoice = (if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr)
-                .takeIf { id -> PC_VOICES.any { it.id == id && it.lang == lang } } ?: PC_VOICES.first { it.lang == lang }.id
+            pcVoice = pcVoice(if (lang == Lang.EN) s.readPcVoiceEn else s.readPcVoiceFr, lang).id
             naturalSid = (if (lang == Lang.EN) s.readNaturalEn else s.readNaturalFr)
                 .takeIf { sid -> NaturalVoices.VOICES.any { it.sid == sid } } ?: 0
             session = System.nanoTime()

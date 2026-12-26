@@ -83,6 +83,9 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     0.14.4: each reading sends `client` (random per app start) + `reading` (growing number); the PC drops what is left
     of the same client's older readings (409, even mid-sentence: TalkTome `qwen_tts_worker.py`). Voice samples only
     (`speak(keep = true)`): PC audio kept in cache `voice-samples/`, 30 days; the user's texts are never kept
+    0.14.5: Kokoro voices of the PC (`PcVoice.sid` ≥ 0 = `fast`): {"kind":"kokoro","folder":"kokoro-multi-lang-v1_0",
+    "modelFile":"model.onnx","sid","gb","lang": "fr" or "" in English} as TalkTome; ~0.4 s a sentence once loaded against
+    several seconds for Qwen3. One French voice only (Siwis), 6 English. Default PC voices; saved Qwen3 choices are kept
   - Natural voices on the phone (0.14.0): `NaturalVoices` = sherpa-onnx 1.13.8 **Supertonic 3** (same model as desktop
     Voice Typer's default voices and TalkTome's), one model for FR + EN, women sid 0–2 / men 5–7, `GenerationConfig.extra
     = {"lang": fr|en}`, 4 threads, one sentence at a time (Mutex), released 5 min after the last reading. Model
