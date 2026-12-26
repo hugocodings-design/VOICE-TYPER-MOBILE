@@ -74,7 +74,7 @@ data class Settings(
     /** Reading bubble (🔊) while text is selected anywhere. */
     val readBubble: Boolean = true,
     /** Reading bubble always on screen (true) or only while text is selected (false). */
-    val readBubbleAlways: Boolean = true,
+    val readBubbleAlways: Boolean = false,
     /** « Lecture continue »: after the selection, go on with the rest of the text. */
     val readContinue: Boolean = false,
     /** Reading indicator: the sentence being read, current word highlighted. */
@@ -119,7 +119,7 @@ data class Settings(
     }
 
     companion object {
-        const val CURRENT_VERSION = 3
+        const val CURRENT_VERSION = 4
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
 
         fun decode(text: String?): Settings =
@@ -140,6 +140,8 @@ data class Settings(
         if (s.settingsVersion < 3 && (s.pcAddress.isBlank() || HomePc.isLegacyAddress(s.pcAddress))) {
             s = s.copy(pcAddress = HomePc.DEFAULT_ADDRESS)
         }
+        // v3 → v4: the reading bubble was always on screen by default: only with selected text, unless chosen again
+        if (s.settingsVersion < 4) s = s.copy(readBubbleAlways = false)
         return s.copy(settingsVersion = CURRENT_VERSION)
     }
 

@@ -34,6 +34,9 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
     interface Callbacks {
         fun onReadBubbleTap()
         fun onReadBubbleLongPress()
+        fun onReadMenuScreen()
+        fun onReadMenuAlways(always: Boolean)
+        fun onReadMenuHide()
         fun onReadBubbleMoved(x: Int, y: Int)
         fun onToggleContinuous()
     }
@@ -85,6 +88,7 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
     }
 
     fun hideBubble() {
+        hideMenu()
         bubble?.let { if (it.isAttachedToWindow) runCatching { wm.removeView(it) } }
         bubble = null
     }
@@ -128,6 +132,47 @@ class ReadingOverlay(private val context: Context, private val callbacks: Callba
             }
             return true
         }
+    }
+
+    // ---- menu (long press on the reading bubble) ----
+
+    private var menu: View? = null
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun showMenu(always: Boolean) {
+        hideMenu()
+        val m = context.resources.displayMetrics
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(Color.argb(240, 32, 33, 36)) }
+        }
+        fun item(label: String, onClick: () -> Unit) = list.addView(TextView(context).apply {
+            text = label
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            setOnClickListener { hideMenu(); onClick() }
+        })
+        item("🔊  Lire le texte de l'écran") { callbacks.onReadMenuScreen() }
+        if (always) item("Afficher seulement avec du texte sélectionné") { callbacks.onReadMenuAlways(false) }
+        else item("Toujours afficher la bulle") { callbacks.onReadMenuAlways(true) }
+        item("✕  Masquer la bulle de lecture") { callbacks.onReadMenuHide() }
+        list.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) { hideMenu(); true } else false }
+        val width = dp(270)
+        val p = params(width, WindowManager.LayoutParams.WRAP_CONTENT).apply {
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            gravity = Gravity.TOP or Gravity.START
+            x = (bubbleParams?.x ?: 0).coerceIn(dp(8), (m.widthPixels - width - dp(8)).coerceAtLeast(dp(8)))
+            y = (bubbleParams?.y ?: 0).coerceIn(dp(24), (m.heightPixels - dp(220)).coerceAtLeast(dp(24)))
+        }
+        menu = list
+        runCatching { wm.addView(list, p) }.onFailure { menu = null }
+    }
+
+    fun hideMenu() {
+        menu?.let { if (it.isAttachedToWindow) runCatching { wm.removeView(it) } }
+        menu = null
     }
 
     // ---- « touch the text to read » (no selection possible, e.g. Messenger) ----

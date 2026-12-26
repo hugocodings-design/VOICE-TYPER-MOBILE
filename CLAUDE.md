@@ -66,10 +66,12 @@ Android only: iOS forbids overlays and writing into other apps (a custom keyboar
     Google voice codes `-x-<code>-` tables, Samsung `smtf/smtm`, features), else the 6 best. The selection is NOT
     forgotten on TYPE_WINDOW_STATE_CHANGED (the Copier/Partager bar is a new window): `checkSelection` (watchdog +
     window changes) drops it when an editable field's selection collapsed, the node is gone, or after 30 s.
-    `Settings.readBubbleAlways` (default on): the 🔊 bubble stays on screen; tap without selection = `pickPoint`
+    `Settings.readBubbleAlways` (off by default since 0.14.3; settings v4 turns it off once): the 🔊 bubble stays on screen; tap without selection = `pickPoint`
     (see-through layer for one touch, 10 s) → `readAt` = deepest visible node with text at that point in the top app
-    window, else its block's leaf texts (Messenger, where nothing can be selected); long press = whole screen
-    (`leafTexts` of the top app window). Hidden during a dictation
+    window, else its block's leaf texts (Messenger, where nothing can be selected); long press = menu
+    (read the screen, always / only with a selection, hide). Hidden during a dictation, and in the official app while the
+    test app's service is active. 0.14.3: core `ScreenText` picks the texts worth reading (whole screen and « Continu »):
+    no buttons, icons, tabs, bars nor address bar; links inside a web sentence and short messages stay
   - PC AI voices (0.13.2): `Settings.readWithPc` + `readPcVoiceFr/En` (ids `qwen3-fr-f1`…, `ReadAloud.PC_VOICES` = the
     same 3 women + 3 men per language as TalkTome, names from its sherpa_tts_service.dart). `PcEngine.tts` = Home
     Connections `POST /v1/tts` {"kind":"qwen3","voice","text","speed","mood":"neutral","lang"} → TalkTome Boost →

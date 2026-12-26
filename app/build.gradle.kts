@@ -18,8 +18,8 @@ android {
         applicationId = "com.hugocodings.voicetyper.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.14.2"
+        versionCode = 36
+        versionName = "0.14.3"
         if (vtBeta) {
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test.$vtBuild"

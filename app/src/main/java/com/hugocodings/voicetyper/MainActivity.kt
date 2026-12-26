@@ -635,9 +635,9 @@ private fun ReadingCard(s: Settings) {
     var hint by remember { mutableStateOf<String?>(null) }
     Section("Lecture à voix haute", "Bulle bleue 🔊 : avec du texte sélectionné, touchez-la pour l'entendre. Sans " +
         "sélection (ou dans une app où on ne peut pas sélectionner, comme Messenger), touchez-la puis touchez le texte à " +
-        "lire. Appui long sur la bulle : tout l'écran. Le menu de sélection propose aussi « Lire à voix haute ».") {
-        SwitchRow("Bulle de lecture 🔊", s.readBubble) { v -> update { it.copy(readBubble = v) } }
-        if (s.readBubble) SwitchRow("Toujours visible (sinon seulement quand du texte est sélectionné)", s.readBubbleAlways) { v ->
+        "lire. Appui long sur la bulle : lire l'écran (sans les boutons), ou choisir quand elle s'affiche. Le menu de sélection propose aussi « Lire à voix haute ».") {
+        SwitchRow("Afficher la bulle de lecture 🔊", s.readBubble) { v -> update { it.copy(readBubble = v) } }
+        if (s.readBubble) SwitchRow("Toujours à l'écran (désactivé : seulement quand du texte est sélectionné)", s.readBubbleAlways) { v ->
             update { it.copy(readBubbleAlways = v) }
         }
         SwitchRow("Lecture continue : la suite du texte après la sélection", s.readContinue) { v -> update { it.copy(readContinue = v) } }

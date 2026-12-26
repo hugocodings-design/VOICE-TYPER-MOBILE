@@ -21,6 +21,7 @@ import com.hugocodings.voicetyper.core.Engine
 import com.hugocodings.voicetyper.core.HomePc
 import com.hugocodings.voicetyper.core.Output
 import com.hugocodings.voicetyper.core.ModelCatalog
+import com.hugocodings.voicetyper.core.ScreenText
 import com.hugocodings.voicetyper.core.Settings
 import com.hugocodings.voicetyper.core.Text
 import com.hugocodings.voicetyper.core.WhisperModel
@@ -307,12 +308,13 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
     private var readingSelectionPieces = 0
     private val forgetSelection = Runnable { selection = null; refreshReadBubble() }
 
-    /** Shown while reading, else (setting on) always or while something is selected; never during a dictation. */
+    /** (With « Voice Typer (test) » active, the official one steps aside, like the dictation bubble.)
+     *  Shown while reading, else (setting on) always or while something is selected; never during a dictation. */
     private fun refreshReadBubble() {
         if (!::reading.isInitialized) return
         val s = settings
         val active = ReadAloud.isSpeaking
-        val show = active || (s.readBubble && !busy && (s.readBubbleAlways || selection != null))
+        val show = active || (s.readBubble && !busy && !Updater.testBubbleActive(this) && (s.readBubbleAlways || selection != null))
         if (show) reading.showBubble(s.readBubbleX, s.readBubbleY, reading = active) else reading.hideBubble()
     }
 
@@ -345,22 +347,34 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         refreshReadBubble()
     }
 
-    /** The text after [node] in its window (other paragraphs of the page), for « Lecture continue ». */
-    private fun textAfter(node: AccessibilityNodeInfo, limit: Int = 30_000): String {
-        val root = node.window?.root ?: rootInActiveWindow ?: return ""
-        val out = StringBuilder()
-        var found = false
-        fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (out.length > limit || depth > 60) return
-            if (!found && n == node) { found = true; return }
-            if (found && n.childCount == 0 && !n.isPassword) {
-                val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
-                if (t.isNotEmpty()) out.append(t).append('\n')
+    /** Copy of the accessibility tree for [ScreenText], which leaves out buttons, icons, menus and bars. */
+    private fun elements(root: AccessibilityNodeInfo, start: AccessibilityNodeInfo? = null): ScreenText.Element {
+        var count = 0
+        fun copy(n: AccessibilityNodeInfo, depth: Int): ScreenText.Element {
+            count++
+            val children = if (depth >= 60) emptyList() else (0 until n.childCount).mapNotNull { i ->
+                if (count > MAX_NODES) null else n.getChild(i)?.let { copy(it, depth + 1) }
             }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+            return ScreenText.Element(
+                text = n.text?.toString().orEmpty(),
+                description = n.contentDescription?.toString().orEmpty(),
+                className = n.className?.toString().orEmpty(),
+                id = n.viewIdResourceName?.substringAfterLast('/').orEmpty(),
+                webRole = n.extras?.getCharSequence("AccessibilityNodeInfo.chromeRole")?.toString().orEmpty(),
+                clickable = n.isClickable, longClickable = n.isLongClickable, checkable = n.isCheckable,
+                editable = n.isEditable, password = n.isPassword,
+                visible = start != null || n.isVisibleToUser,   // « Lecture continue » also reads further down the page
+                start = start != null && n == start,
+                children = children,
+            )
         }
-        runCatching { walk(root, 0) }
-        return out.toString().take(limit)
+        return copy(root, 0)
+    }
+
+    /** The text after [node] in its window (other paragraphs of the page), for « Lecture continue ». */
+    private fun textAfter(node: AccessibilityNodeInfo): String {
+        val root = node.window?.root ?: rootInActiveWindow ?: return ""
+        return runCatching { ScreenText.after(elements(root, node)) }.getOrDefault("")
     }
 
     override fun onReadBubbleTap() {
@@ -375,9 +389,26 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         reading.pickPoint { x, y -> readAt(x, y) }
     }
 
-    /** Long press on the reading bubble: everything on the screen, top to bottom. */
+    /** Long press on the reading bubble: read the screen, or choose when the bubble shows. */
     override fun onReadBubbleLongPress() {
         if (ReadAloud.isSpeaking) { ReadAloud.stop(); return }
+        reading.showMenu(settings.readBubbleAlways)
+    }
+
+    override fun onReadMenuAlways(always: Boolean) {
+        SettingsRepository.update { it.copy(readBubbleAlways = always) }
+        refreshReadBubble()
+        overlay.showCaption(if (always) "La bulle de lecture reste à l'écran" else "La bulle de lecture apparaît quand du texte est sélectionné", 3000)
+    }
+
+    override fun onReadMenuHide() {
+        SettingsRepository.update { it.copy(readBubble = false) }
+        refreshReadBubble()
+        overlay.showCaption("Bulle de lecture masquée. Pour la remettre : Voice Typer → Lecture", 4000)
+    }
+
+    /** Everything on the screen, top to bottom (texts only). */
+    override fun onReadMenuScreen() {
         val root = appWindowRoots().firstOrNull() ?: return overlay.showCaption("Rien à lire à l'écran", 1500)
         val text = leafTexts(root)
         if (text.isBlank()) return overlay.showCaption("Rien à lire à l'écran", 1500)
@@ -401,19 +432,8 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
             .mapNotNull { it.root }
     }.getOrDefault(emptyList()).ifEmpty { listOfNotNull(rootInActiveWindow) }
 
-    private fun leafTexts(root: AccessibilityNodeInfo, limit: Int = 30_000): String {
-        val out = StringBuilder()
-        fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (out.length > limit || depth > 60) return
-            if (n.childCount == 0 && !n.isPassword && n.isVisibleToUser) {
-                val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
-                if (t.isNotEmpty()) out.append(t).append('\n')
-            }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
-        }
-        runCatching { walk(root, 0) }
-        return out.toString().take(limit)
-    }
+    private fun leafTexts(root: AccessibilityNodeInfo): String =
+        runCatching { ScreenText.all(elements(root)) }.getOrDefault("")
 
     /** The text touched at (x, y): the deepest visible element there that has text, else its whole block. */
     private fun readAt(x: Int, y: Int) {
@@ -956,6 +976,7 @@ class VoiceAccessibilityService : AccessibilityService(), OverlayController.Call
         @Volatile var instance: VoiceAccessibilityService? = null
             private set
 
+        private const val MAX_NODES = 5_000
         private const val WATCHDOG_MS = 3_000L
         /** A shown bubble is attached within a frame or two: past this, it is really missing. */
         private const val BUBBLE_GRACE_MS = 2_000L
